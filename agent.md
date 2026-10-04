@@ -318,7 +318,7 @@ Repository root: runtime data lives in dedicated top-level folders (`user_data/`
 - **Purpose**: Debugging. The owner reads it to know where code can go (which branch ran) before opening the code.
 
 ## 1. Scope & Structure
-- One section per file under `site/`; every file section opens with its path relative to the repo root.
+- One section per file under `site/`; every file section opens with its path relative to the repo root. The document later gained a backend part covering every file under `server/src/` in the same root file (frontend part = §2–§14, backend part = §15+); backend-specific calibrations live in §4.4.
 - Coverage progress is tracked at the top of the document; unwritten sections follow the same template when added. The document is living: file behavior changes must be reflected there.
 
 ## 2. Per-File Content Rules
@@ -356,3 +356,9 @@ Distilled from four rounds of owner review of the root ARCHITECTURE.md; these re
 - **Composition root (main.ts)**: state the assembly order (mirrors the `<script>` load order) and what it mounts (the debug handle).
 - **Standalone page scripts that mount nothing**: state that explicitly ("mounts no global interface; the on-page entries are its entire external surface").
 - **Section folder names must visibly match their content label**; when they don't, rename the FOLDER to the content's English name (hyphenated lowercase). Do NOT touch page identifiers (`data-page`) unless told; sweep all path references (links, CSS folder/file, asset file names, comments, README/docs trees) in the same round and verify zero stale references.
+
+### 4.4 Backend Part (server/src/) — Backend Review Round 1
+- Same root ARCHITECTURE.md, two parts (frontend then backend), joined by a frontend↔backend lookup table; the reading formula adapts to: which endpoint is called → by whom, in plain trigger words → which DTO checks → which service branches → which files are read/written → what the frontend receives → what logs.
+- **Endpoint tables**: the trigger column is plain language ("when the user clicks the register button") — NEVER a doc-section reference (the owner refuses to flip back to other chapters); the success column states the payload shape, what each field means, and what the frontend does with it; the failure column states the backend message text VERBATIM (that is what the frontend renders in red), noting any frontend-added prefix and frontend-side fallback behavior.
+- Each service method states which endpoint-table row it implements; internal helpers state which methods share them.
+- **Filesystem impact is foregrounded**: every request that touches the filesystem must state, per request, WHERE it writes (exact path under user_data/ etc.), WHAT it reads, and WHAT it writes (append / overwrite / delete / create directory). Repository chapters open with a per-request file-impact table; shared mechanics (atomic write, auto-mkdir, read defenses) are stated once above it.
