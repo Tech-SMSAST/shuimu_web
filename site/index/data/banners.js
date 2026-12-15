@@ -1,5 +1,7 @@
 /**
- * 首页轮播数据（本文件由后端 /admin 管理页自动写回，请勿手工编辑格式）
+ * 首页轮播静态兜底数据（正常运行时由后端 GET /api/banners 提供；
+ * 仅在接口不可用时回退本文件；管理员保存写入 server/runtime_data/banners.json，
+ * 不再改写本文件）。
  * 字段契约：organizer(选填)/title(必填)/description(选填)/link(选填)
  */
 window.SMSK = window.SMSK || {};

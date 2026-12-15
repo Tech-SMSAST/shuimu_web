@@ -1,8 +1,8 @@
 /**
  * ============================================================================
  * 模块：用户板块专属 / 登录态服务（user/assets/auth.service.ts）
- * 职责：全站页头登录态的存取与渲染——登录态持久化于 localStorage（键
- *       SMSK_AUTH：{ token, account }）；启动时向后端 GET /api/user/me
+ * 职责：全站页头登录态的存取与渲染——登录态由 HttpOnly Cookie 保存（前端只缓存账号名
+ *       于 localStorage 键 SMSK_AUTH：{ account }，不再保存令牌）；启动时向后端 GET /api/user/me
  *       校验令牌（失效即清除并回落未登录视图），并把页头 .header-tools
  *       内的 .auth-area 在两种视图间切换：未登录=「登录/注册」链接；
  *       已登录=默认头像（首字母圆标，悬停提示"更改头像"）+ 用户名
@@ -23,13 +23,16 @@ window.SMSK = window.SMSK || ({} as SMSKNamespace);
 /** STORAGE_KEY —— localStorage 登录态键名（signin/signup 页与本文件共用） */
 const STORAGE_KEY = 'SMSK_AUTH';
 
-/** ACCOUNT_PATTERN —— 账号格式契约（与后端 user.dto.ts 同规则：4~30 位字母数字） */
-const ACCOUNT_PATTERN = /^[A-Za-z0-9]{4,30}$/;
+/** 账号格式契约（与后端 user.dto.ts 同规则，见 infrastructure/api.ts CONTRACTS） */
+const ACCOUNT_PATTERN = SMSK.CONTRACTS.accountPattern;
 
-/** API 地址：同域反代（线上）优先；本地静态预览（:8123 等）指向后端 3000 */
-const AUTH_API: string = location.pathname.startsWith('/site/')
-  ? 'http://localhost:3000/api/user'
-  : '/api/user';
+/** API 路径：基址由 infrastructure/api.ts 统一解析（线上同域 / 本地 3000） */
+const AUTH_API = '/api/user';
+
+/** 依赖守卫：api.ts 必须先于本文件加载 */
+if (!SMSK.apiUrl || !SMSK.authFetch) {
+  throw new Error('[auth] 依赖缺失：infrastructure/api.js 需先于 auth.service.js 加载');
+}
 
 /**
  * validateCredential —— 账号/密码格式校验（纯函数，供自测与 signin/signup 复用）
@@ -40,8 +43,9 @@ function validateCredential(account: string, password: string): string | null {
   if (!ACCOUNT_PATTERN.test(account)) {
     return '账号须为 4~30 位字母或数字';
   }
-  if (password.length < 6 || password.length > 64) {
-    return '密码长度须为 6~64 位';
+  if (password.length < SMSK.CONTRACTS.passwordMin ||
+      password.length > SMSK.CONTRACTS.passwordMax) {
+    return '密码长度须为 ' + SMSK.CONTRACTS.passwordMin + '~' + SMSK.CONTRACTS.passwordMax + ' 位';
   }
   return null;
 }
@@ -53,8 +57,12 @@ function readAuth(): AuthState | null {
     if (!raw) { return null; }
     const parsed: unknown = JSON.parse(raw);
     const state = parsed as AuthState;
-    if (typeof state.token !== 'string' || typeof state.account !== 'string') { return null; }
-    return state;
+    if (typeof state.account !== 'string' || !state.account) { return null; }
+    // 清理历史版本可能残留的 token 字段（新协议只保存账号名）
+    if (typeof (parsed as { token?: unknown }).token === 'string') {
+      writeAuth({ account: state.account });
+    }
+    return { account: state.account };
   } catch (_e) {
     return null;
   }
@@ -136,11 +144,8 @@ function _createAuthController(root: HTMLElement, logger: Logger): ServiceLifecy
   /** doLogout —— 退出登录：通知后端删会话（失败不阻断本地清除）→ 清态 → 重绘 */
   function doLogout(): void {
     if (state) {
-      fetch(AUTH_API + '/signout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: state.token })
-      }).catch(function () { /* 后端不可达时仍完成本地登出 */ });
+      SMSK.authFetch(AUTH_API + '/signout', { method: 'POST' })
+        .catch(function () { /* 后端不可达时仍完成本地登出 */ });
     }
     clearAuth();
     state = null;
@@ -152,8 +157,7 @@ function _createAuthController(root: HTMLElement, logger: Logger): ServiceLifecy
   function loadAvatarIfPossible(): void {
     if (!state || !SMSK.avatar) { return; }
     const avatarApi: AvatarApi = SMSK.avatar;
-    const token = state.token;
-    avatarApi.load(token).then(function (url: string | null): void {
+    avatarApi.load().then(function (url: string | null): void {
       if (url) { avatarApi.enhance(); }
     });
   }
@@ -177,25 +181,37 @@ function _createAuthController(root: HTMLElement, logger: Logger): ServiceLifecy
           if (SMSK.avatar) { SMSK.avatar.openEditor(); }
         }
       }));
-      if (state) {
-        // 有本地登录态：向后端校验一次，失效则清除（后端不可达时维持本地态，避免误登出）
-        fetch(AUTH_API + '/me?token=' + encodeURIComponent(state.token))
-          .then(function (r: Response): void {
-            if (!r.ok) {
-              clearAuth();
-              state = null;
-              logger.info('auth', '登录态已失效，自动清除');
+      // 先按本地缓存渲染（减少闪烁），再以服务端 Cookie 会话为准恢复/失效
+      render();
+      SMSK.authFetch(AUTH_API + '/me')
+        .then(function (r: Response): Promise<void> | void {
+          if (r.status === 401 || r.status === 403) {
+            clearAuth();
+            state = null;
+            logger.info('auth', '登录态已失效，自动清除');
+            render();
+            return;
+          }
+          if (!r.ok) {
+            logger.warn('auth', '登录态校验暂时失败，保留本地登录态', { status: r.status });
+            render();
+            loadAvatarIfPossible();
+            return;
+          }
+          return r.json().then(function (body: unknown): void {
+            const account = (body as { account?: unknown }).account;
+            if (typeof account === 'string' && account) {
+              state = { account: account };
+              writeAuth(state);
             }
             render();
             loadAvatarIfPossible();
-          })
-          .catch(function (): void {
-            render();
-            loadAvatarIfPossible();
           });
-      } else {
-        render();
-      }
+        })
+        .catch(function (): void {
+          render();
+          loadAvatarIfPossible();
+        });
     },
     destroy: function (): void {
       unbinds.forEach(function (unbind: Unbind): void { unbind(); });
@@ -208,7 +224,6 @@ function _createAuthController(root: HTMLElement, logger: Logger): ServiceLifecy
 SMSK.auth = {
   isLoggedin: function (): boolean { return readAuth() !== null; },
   getAccount: function (): string { const s = readAuth(); return s ? s.account : ''; },
-  getToken: function (): string { const s = readAuth(); return s ? s.token : ''; },
   save: function (next: AuthState): void {
     writeAuth(next);
   },

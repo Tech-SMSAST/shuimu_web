@@ -1,10 +1,11 @@
 /**
  * ============================================================================
  * 模块：API 板块 / 轮播数据文件仓储（server/src/api/banners/banners.repository.ts）
- * 职责：site/index/data/banners.js 的读/序列化/原子写——同板块的 banners.service
- *       只依赖本仓储的抽象接口，不直接触碰文件系统。
- *       （当前为文件存储实现；阶段2 接 Prisma 时仅替换本文件，接口不变。）
- * 依赖：node:fs / @nestjs/common Logger（写操作的关键节点日志）。
+ * 职责：server/runtime_data/banners.json 的读/序列化/原子写。
+ *       site/index/data/banners.js 仅作为首次迁移的只读种子，运行时不再写前端
+ *       部署产物（避免 git 脏工作区、只读容器、Nginx 与 app 各持副本等问题）。
+ *       文件 0600 / 目录 0700；写入保留 .bak；损坏时回退备份或种子。
+ * 依赖：node:fs / node:path / @nestjs/common Logger。
  * 导出：BannersFileRepository（实现）、BANNER_SLIDES_REPOSITORY（DI 令牌）。
  * ============================================================================
  */
@@ -12,7 +13,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** BannerLink / BannerSlideRecord —— 数据契约（与前端 site/index/data/banners.js 一致） */
+/** BannerLink / BannerSlideRecord —— 数据契约（与前端四接口一致） */
 export interface BannerLink {
   label?: string;
   href: string;
@@ -24,62 +25,101 @@ export interface BannerSlideRecord {
   link?: BannerLink | null;
 }
 
-/** 写回文件的固定模板（读取端正则依赖其中的赋值行格式） */
-const FILE_TEMPLATE_HEAD =
-  `/**
- * 首页轮播数据（本文件由后端 /admin 管理页自动写回，请勿手工编辑格式）
- * 字段契约：organizer(选填)/title(必填)/description(选填)/link(选填)
- */
-window.SMSK = window.SMSK || {};
+/** 种子文件中提取 JSON 数组的正则（兼容历史 banners.js 格式） */
+const SEED_PATTERN = /DATA_BANNERS\s*=\s*(\[[\s\S]*?\])\s*;?\s*$/;
 
-window.SMSK.DATA_BANNERS = `;
-
-/** 从文件内容提取 JSON 数组的正则（匹配赋值语句，容忍尾随分号/空白） */
-const DATA_PATTERN = /DATA_BANNERS\s*=\s*(\[[\s\S]*?\])\s*;?\s*$/;
+/** FILE_MODE / DIR_MODE —— 运行时数据权限 */
+const FILE_MODE = 0o600;
+const DIR_MODE = 0o700;
 
 /**
- * BannersFileRepository —— banners.js 文件仓储实现
- * 类职责：把"幻灯片数组"与"JS 数据文件"两种形态互转；
- * 类属性：bannersFile（注入的绝对路径）、logger（模块级统一日志）。
- * 生命周期：由 Nest DI 容器单例管理，供 banners.service 调用。
+ * BannersFileRepository —— 轮播文件仓储实现
+ * 生命周期：Nest 单例。
  */
 @Injectable()
 export class BannersFileRepository {
   private readonly logger = new Logger('BannersFile');
 
-  constructor(private readonly bannersFile: string) {}
+  constructor(
+    private readonly bannersFile: string,
+    private readonly seedFile: string,
+  ) {}
 
-  /**
-   * read —— 读取并解析数据文件
-   * 返回：BannerSlideRecord[]；文件无数据段或 JSON 非法时抛带路径上下文的异常
-   */
+  /** read —— 读取数据；文件不存在时从种子迁移；损坏时回退 .bak / 种子 */
   read(): BannerSlideRecord[] {
-    const content = fs.readFileSync(this.bannersFile, 'utf-8');
-    const match = content.match(DATA_PATTERN);
-    if (!match) {
-      throw new Error(`banners.js 数据段解析失败（未找到 DATA_BANNERS 赋值）: ${this.bannersFile}`);
+    if (!fs.existsSync(this.bannersFile)) {
+      const seeded = this._readSeed();
+      this.write(seeded);
+      this.logger.log(`轮播数据文件不存在，已从种子迁移 ${seeded.length} 张`);
+      return seeded;
     }
-    const parsed: unknown = JSON.parse(match[1]);
+    try {
+      return this._parse(fs.readFileSync(this.bannersFile, 'utf-8'));
+    } catch (error) {
+      const backup = this.bannersFile + '.bak';
+      if (fs.existsSync(backup)) {
+        this.logger.warn('轮播数据文件损坏，已回退 .bak');
+        return this._parse(fs.readFileSync(backup, 'utf-8'));
+      }
+      this.logger.warn(
+        `轮播数据文件损坏且无备份，回退种子: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return this._readSeed();
+    }
+  }
+
+  /** write —— 原子写回 JSON（备份旧文件 → 临时文件 0600 → rename） */
+  write(slides: BannerSlideRecord[]): void {
+    const dir = path.dirname(this.bannersFile);
+    fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
+    if (fs.existsSync(this.bannersFile)) {
+      try {
+        fs.copyFileSync(this.bannersFile, this.bannersFile + '.bak');
+      } catch (_e) {
+        /* 备份失败不阻断主写入 */
+      }
+    }
+    const tmp = this.bannersFile + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(slides, null, 2) + '\n', { mode: FILE_MODE });
+    fs.renameSync(tmp, this.bannersFile);
+    try {
+      fs.chmodSync(this.bannersFile, FILE_MODE);
+    } catch (_e) {
+      /* 非 POSIX 文件系统忽略 */
+    }
+    this.logger.log(`已写回轮播数据 ${slides.length} 张 -> ${path.basename(this.bannersFile)}`);
+  }
+
+  /** _parse —— 解析 JSON 或历史 JS 数据格式 */
+  private _parse(content: string): BannerSlideRecord[] {
+    const text = content.trim();
+    let parsed: unknown;
+    if (text.startsWith('[') || text.startsWith('{')) {
+      parsed = JSON.parse(text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsed = (parsed as { slides?: unknown }).slides;
+      }
+    } else {
+      const match = content.match(SEED_PATTERN);
+      if (!match) {
+        throw new Error('未找到 DATA_BANNERS 赋值');
+      }
+      parsed = JSON.parse(match[1]);
+    }
     if (!Array.isArray(parsed)) {
-      throw new Error(`banners.js 数据段不是数组: ${this.bannersFile}`);
+      throw new Error('数据段不是数组');
     }
     return parsed as BannerSlideRecord[];
   }
 
-  /**
-   * write —— 序列化并原子写回数据文件
-   * 输入：slides 已通过 DTO 校验的幻灯片数组
-   * 返回：无；失败抛异常（先写临时文件再改名，避免写坏线上文件）
-   */
-  write(slides: BannerSlideRecord[]): void {
-    const next =
-      FILE_TEMPLATE_HEAD + JSON.stringify(slides, null, 2) + ';\n';
-    const tmp = this.bannersFile + '.tmp';
-    fs.writeFileSync(tmp, next, 'utf-8');
-    fs.renameSync(tmp, this.bannersFile);
-    this.logger.log(`已写回轮播数据 ${slides.length} 张 -> ${path.basename(this.bannersFile)}`);
+  /** _readSeed —— 读取只读种子文件（首次迁移用） */
+  private _readSeed(): BannerSlideRecord[] {
+    if (!fs.existsSync(this.seedFile)) {
+      throw new Error(`轮播种子文件不存在: ${this.seedFile}`);
+    }
+    return this._parse(fs.readFileSync(this.seedFile, 'utf-8'));
   }
 }
 
-/** BANNER_SLIDES_REPOSITORY —— 仓储抽象的 DI 令牌（service 依赖此令牌而非实现） */
+/** BANNER_SLIDES_REPOSITORY —— 仓储抽象的 DI 令牌 */
 export const BANNER_SLIDES_REPOSITORY = Symbol('BANNER_SLIDES_REPOSITORY');

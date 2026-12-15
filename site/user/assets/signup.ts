@@ -15,14 +15,11 @@
   /** SignupResponseBody —— POST /api/user/signup 成功响应体 */
   interface SignupResponseBody {
     saved: boolean;
-    token: string;
     account: string;
   }
 
-  /** API 地址：同域反代（线上）优先；本地静态预览（:8123 等）指向后端 3000 */
-  const API: string = location.pathname.startsWith('/site/')
-    ? 'http://localhost:3000/api/user'
-    : '/api/user';
+  /** API 路径：基址由 infrastructure/api.ts 统一解析 */
+  const API: string = SMSK.apiUrl('/api/user');
 
   /** requiredEl —— 内部辅助：按 id 取关键节点，缺失即显式抛错（不静默吞错） */
   function requiredEl(id: string): HTMLElement {
@@ -43,6 +40,7 @@
   const password2Input = requiredEl('password2') as HTMLInputElement;
   const submitBtn = requiredEl('submit') as HTMLButtonElement;
   const msgEl = requiredEl('msg');
+  const agreeInput = requiredEl('agree') as HTMLInputElement;
 
   /** showMsg —— 内部辅助：错误条展示（后端 409/400 文案或本地预校验文案） */
   function showMsg(text: string): void {
@@ -60,6 +58,10 @@
     ev.preventDefault();
     const account = accountInput.value.trim();
     const password = passwordInput.value;
+    if (!agreeInput.checked) {
+      showMsg('请先阅读并同意《隐私说明》');
+      return;
+    }
     const invalid = SMSK.validateCredential(account, password);
     if (invalid) { showMsg(invalid); return; }
     if (password !== password2Input.value) {
@@ -70,17 +72,21 @@
     submitBtn.textContent = '正在注册……';
     fetch(API + '/signup', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account: account, password: password })
     }).then(function (r: Response): Promise<SignupResponseBody> {
       if (!r.ok) {
-        return r.json().then(function (e: { message?: string }): never {
-          throw new Error((e && e.message) || ('HTTP ' + r.status));
-        });
+        return r.json().then(
+          function (e: { message?: string }): never {
+            throw new Error((e && e.message) || ('HTTP ' + r.status));
+          },
+          function (): never { throw new Error('HTTP ' + r.status); },
+        );
       }
       return r.json() as Promise<SignupResponseBody>;
     }).then(function (body: SignupResponseBody): void {
-      authApi.save({ token: body.token, account: body.account });
+      authApi.save({ account: body.account });
       location.href = '../index/index.html';
     }).catch(function (e: unknown): void {
       showMsg('注册失败：' + errMsg(e));

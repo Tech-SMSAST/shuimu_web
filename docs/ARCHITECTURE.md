@@ -55,7 +55,7 @@ shuimu-web/
 │   └── PHASE1-架构设计.md        # 前端门户接口契约（历史，仍有效）
 ├── tests/
 │   └── selftest.html            # 前端纯函数自测页
-├── site/                        # 【现状·阶段0产物】官网门户（静态，部署单元）
+├── site/                        # 前端源码（静态门户；构建产物见 server/build/site）
 │   ├── tsconfig.json            #   前端 TS 编译配置（strict，原位产出 .js）
 │   ├── index/                   #   首页板块（自包含：index.html + assets/banner.service.ts
 │   │                            #   + data/banners.js 轮播数据——2026-09-28 归位）
@@ -69,15 +69,9 @@ shuimu-web/
 │   └── assets/                  #   共享资源区：
 │       ├── css/{common,<板块>}/ #     样式分层；js/ 行为层（.ts 源码入库，
 │       │                        #     types.d.ts 声明 window.SMSK 命名空间契约）
-│       ├── img/                 #     图片素材库（2026-09-29 官网镜像 319 张分类归位：
-│       │                        #     logo/slides/banner/icons/qrcode/texture/deco/
-│       │                        #     photos/{people,events,campus}/illustration/
-│       │                        #     diagram/poster + thu-logo.png）
-│       ├── fonts/               #     字体（方正光钉粗简体 / DINCond-Black）
-│       └── reference/           #     原站参考物（官网 CSS/HTML，不可直接渲染，
-│                                #     仅供设计语言参考；检索工具在根 assets/）
-├── user_data/                   # 普通用户运行时数据（服务端自动创建，不入库）
-├── administrator_data/          # 管理员运行时数据（服务端自动创建，不入库）
+│       └── img/                 #     在用图片（logo/icons/qrcode/texture/deco/bg）
+├── server/runtime_data/         # 运行时数据（账号/会话/轮播；0600，不入库）
+├── server/assets-library/       # 素材库/参考物（约 200MB，移出部署单元）
 ├── server/                      # 【阶段1新建】后端应用（NestJS）
 │   ├── src/
 │   │   ├── main.ts              #   启动装配
@@ -97,12 +91,13 @@ shuimu-web/
 │   │       ├── registrations/   #     阶段2：报名
 │   │       ├── events/          #     阶段2：活动/赛事管理
 │   │       └── admin/           #     阶段3：管理端聚合接口
-│   ├── prisma/schema.prisma     #   数据库 schema（契约）
-│   ├── test/                    #   单元/接口测试
+│   ├── test/                    #   Node 原生 test + tsx 单元/服务测试
+│   ├── deploy/                  #   部署配置
+│   │   ├── docker-compose.yml
+│   │   ├── nginx.conf           #   同域反代规则（/ → build/site，/api → app）
+│   │   ├── build-deploy.mjs     #   site → server/build/site（剔除源码/素材库）
+│   │   └── ci.yml               #   复制到 .github/workflows/ci.yml 启用
 │   └── Dockerfile
-├── deploy/                      # 【阶段1新建】部署配置
-│   ├── docker-compose.yml
-│   └── nginx.conf               #   同域反代规则（/ → site，/api → app）
 └── admin-web/                   # 【阶段3新建】管理后台 SPA（暂不创建）
 ```
 
@@ -145,7 +140,7 @@ shuimu-web/
 | :--- | :--- |
 | 源码 | 全站 `.ts` 入库：`site/assets/js/**/*.ts`（公用层）+ 各板块 `site/<板块>/assets/*.ts`（index/user/administrator/admin）；`types.d.ts` 集中声明 `window.SMSK` 命名空间与共享契约（经典全局脚本、无 import/export，跨文件靠 `window.SMSK` 挂载 + 全局类型契约） |
 | 编译 | `npm run build:site`（根 `package.json`，TypeScript 5.9，strict 全开 + `noEmitOnError`），`.ts` 原位产出同名 `.js`，**所有 HTML 的 `<script src>` 引用名不变** |
-| 产物 | 编译 `.js` **不入库**（`.gitignore` 拦截）；克隆/拉取后需先构建才能本地预览（README 有说明）。例外：`site/index/data/banners.js` 是数据文件（后端读写、管理员维护），正常入库 |
+| 产物 | 编译 `.js` **不入库**（`.gitignore` 拦截）；克隆/拉取后需先构建才能本地预览（README 有说明）。例外：`site/index/data/banners.js` 是静态兜底数据（运行时数据在 `server/runtime_data/banners.json`），正常入库 |
 | 检查 | `npm run typecheck` = site + server 双工程 `--noEmit` |
 | 门禁 | `hooks/pre-push`（仓库已设 `core.hooksPath=hooks`，随克隆生效）：推送前跑双工程类型检查，**任何错误硬拦截**；`.gitattributes` 强制钩子 LF，防 Windows CRLF 破坏 sh 解析 |
 | 迁移取舍 | 管理页内联 `<script>` 同步抽出为 `admin.ts`（纳入类型检查）；运行逻辑迁移前后逐行等价，仅类型化与 `var`→`const/let` |
@@ -154,22 +149,29 @@ shuimu-web/
 > 保持零运行时依赖、`file://` 可开、后续成员免打包概念。若未来门户复杂化（组件化/状态管理），
 > 再评估升级 Vite + 框架整体重构。
 
-## 6. 安全设计（定案原则）
+## 6. 安全设计（2026-12-05 修订）
 
-> **2026-09-28 实况**：账号体系已按「服务端令牌会话」落地（非 JWT）：普通用户
-> `u.` 令牌 / 管理员 `a.` 令牌，双体系核心类独立实现、会话分文件存储，
-> `PUT /api/banners` 等写接口已挂管理员令牌强校验（401 拒绝）；密码 scrypt 加盐哈希，
-> 运行时数据目录（user_data/、administrator_data/）已 gitignore 永不入库。
-> 下文 JWT/角色分级/限流等为阶段 2~3 的目标形态，届时按需引入。
+> **现状**：账号体系为服务端不透明令牌（非 JWT）：普通用户 `u.` / 管理员 `a.`，
+> 双体系不同数据目录与前缀；哈希与会话编排复用 `common/password.ts` 与
+> `common/token-session.ts`，不再复制两份逻辑。
 
-1. `/admin` 页面公网可达是**既定假设**，安全不靠藏路径：
-   - 所有管理操作走 `/api/admin/*`，每个请求校验 JWT，未登录一律 401；
-   - 角色分级：超级管理员（建账号/删数据）＞普通干事（导名单/编辑活动）；
-   - 登录失败限流（如同 IP 5 次/分钟）+ 全站 HTTPS；
-   - 可选加固：Nginx 限制 `/admin` 仅校园网 IP 段访问；
-   - 管理操作全量审计日志（谁/何时/改了什么）。
-2. 报名接口（公开）：限流、蜜罐字段防脚本、邮箱域名校验（@tsinghua.edu.cn 等学校邮箱）。
-3. 敏感配置（数据库口令、邮箱密钥）只存服务器 `.env`（已列 .gitignore），永不入库。
+1. **会话传输**：浏览器使用 **HttpOnly + SameSite=Strict Cookie**
+   （`smsk_user_session` / `smsk_admin_session`，生产 `Secure`，7 天），JS 读不到令牌；
+   Cookie 来源的写请求必须带 `X-CSRF-Token`（配套可读 CSRF Cookie + Origin 同源校验）。
+   脚本/测试仍可用 `Authorization: Bearer <token>`（免 CSRF）。令牌不再进入 URL、
+   请求体或 localStorage；改密后吊销该账号其它会话。
+2. **口令**：异步 scrypt 加盐哈希（不阻塞事件循环）；账号不存在时执行等价哈希
+   （防时序枚举）；登录失败 5 次锁定 15 分钟，IP + 账号双维度限流。
+3. **管理面**：默认口令不再硬编码。生产首次启动必须提供 `ADMIN_INITIAL_PASSWORD`；
+   本地未提供时生成随机口令写入 `runtime_data/admin/initial-admin-password.txt`（0600）。
+   管理员可自助改密、新建管理员、重置普通用户口令；管理员写接口均校验 Cookie/Bearer。
+4. **数据落点**：`server/runtime_data/`（Web 文档根之外），文件 0600、目录 0700，
+   写入保留 `.bak` 并把损坏回退为可用副本；轮播不再写入 `site/` 源码。
+5. **传输与响应头**：生产由 Nginx 终止 TLS 并下发 CSP/HSTS/X-Frame-Options 等；
+   Nest 对 API 响应下发 nosniff / DENY / CSP `default-src 'none'`；CORS 仅白名单，
+   `Origin: null`（file://）只在非生产放行。
+6. **仍待补**：管理员操作审计日志、角色分级（超级管理员/干事）、报名接口的
+   邮箱验证与蜜罐（阶段 2~3）。
 
 ## 7. 部署与发布
 
@@ -191,16 +193,15 @@ shuimu-web/
 - [x] 新建 `server/`（NestJS+TS）：config（全局配置模块）/common（统一异常过滤器）/
       infrastructure（banners 文件仓储）/modules（banners 业务模块）四层就绪
 - [x] banners 内容接口：GET/PUT `/api/banners`（class-validator DTO 强校验、
-      原子写回 site/index/data/banners.js、统一错误体），本地 curl+浏览器双重验证
-- [ ] `deploy/` 部署编排（Dockerfile/compose/nginx）——待服务器环境确定后再创建，本机不预置
+      原子写回 `server/runtime_data/banners.json`、统一错误体），本地 curl+浏览器双重验证
+- [x] `server/deploy/` 部署编排（nginx.conf / docker-compose.yml / build-deploy.mjs）+ `server/Dockerfile`
 - [x] 管理端最初版：`site/admin/` 表单页（四接口编辑，保存即生效；2026-09-28 起挂管理员登录门槛）
-- [x] 账号体系基础版（2026-09-28）：`api/user`（注册即登录/登录/登出/me，scrypt 加盐哈希、
-      "u." 前缀令牌 7 天有效，数据落 user_data/）+ `api/administrator`（默认管理员
-      admin/admin123456 首次运行种子，"a." 前缀令牌，数据落 administrator_data/；
-      两套核心类完全独立，PUT /api/banners 仅认管理员令牌）；
-      前端 `site/user/`（登录/注册极简卡 + 全站页头登录态）+ `site/administrator/`（深色登录页）
+- [x] 账号体系（2026-09-28 起，2026-12-05 安全修订）：`api/user`（注册即登录/登录/登出/
+      me/改密/导出/注销）+ `api/administrator`（初始口令由 ADMIN_INITIAL_PASSWORD 提供，
+      "a." 前缀令牌；改密/新建管理员/重置用户口令）；数据落 `server/runtime_data/{user,admin}/`；
+      会话走 HttpOnly Cookie（脚本可用 Bearer），登录限流 + 失败锁定；前端 `site/user/` + `site/administrator/`
 - [x] 头像上传（2026-09-28）：`api/user` 增 GET/PUT `/api/user/avatar`（魔数校验
-      仅 PNG/JPEG、解码 ≤1MB、存 user_data/avatars/）；前端 avatar.service.ts 提供
+      仅 PNG/JPEG、解码 ≤1MB、存 runtime_data/user/avatars/）；前端 avatar.service.ts 提供
       页头头像展示 + 悬停下拉菜单 + 拖拽/滚轮缩放的圆形裁剪编辑器（输出 256×256 PNG）
 - [x] 前端全量 TypeScript 化：公用层 9 个源文件迁 `.ts`，随后板块专属脚本
       （index/user/administrator/admin 共 7 个）一并纳入，**现为 16 个 `.ts` 源文件**
@@ -231,66 +232,66 @@ shuimu-web/
 > 各阶段开工时在此登记 DTO 与接口清单（方法/路径/入参/出参/错误码），作为前后端与
 > 测试的共同依据。
 
-### 9.1 轮播内容（阶段1 · 已上线本地验证）
+### 9.1 轮播内容（2026-12-05 修订）
 
-**数据契约 BannerSlide（四接口，存储于 site/index/data/banners.js 数据段，标准 JSON）**
+**数据契约 BannerSlide（四接口；运行时存 `server/runtime_data/banners.json`，
+`site/index/data/banners.js` 仅作首次迁移种子与 API 不可用时的静态兜底）**
 
 | 字段 | 类型 | 必填 | 说明 |
 | :--- | :--- | :--- | :--- |
 | organizer | string ≤100 | 否 | 主办方（顶部胶囊小字，空则不显示该行） |
-| title | string ≤60 | 是 | 推送标题（大标语） |
+| title | string ≤60 | 是 | 推送标题（大标语，trim 后不得为空） |
 | description | string ≤300 | 否 | 介绍（副文案） |
-| link | {label?: string ≤30, href: string ≤500} | 否 | 跳转按钮（空/null 则无按钮） |
+| link | {label?: string ≤30, href: string ≤500} | 否 | 跳转按钮；href 仅允许 http(s) 或站内相对路径 |
 | （底色主题） | — | — | 无需填写，前端按顺序自动轮换 s1/s2/s3 |
 
 **HTTP 接口**
 
 | 方法 | 路径 | 入参 | 出参 | 错误 |
 | :--- | :--- | :--- | :--- | :--- |
-| GET | /api/banners | —（可选 ?token=，公开读不校验） | { slides: BannerSlide[] } | 500 统一错误体 |
-| PUT | /api/banners | { slides: BannerSlide[1..8], token: 管理员令牌 } | { saved: true, count, slides } | 400 校验失败；401 非管理员令牌/未登录 |
+| GET | /api/banners | —（公开） | { slides: BannerSlide[] } | 500 统一错误体 |
+| PUT | /api/banners | 管理员 Cookie/Bearer + { slides: BannerSlide[1..8] } | { saved: true, count, slides } | 400 校验/协议不安全；401 非管理员令牌 |
 
-统一错误体：{ code, message, timestamp, path }；写入为原子写（临时文件+改名）。
-`message` 为可直接展示的中文文案：DTO 校验失败时由 `common/unified-exception.filter.ts`
-聚合全部字段级提示（多条以「；」连接，如「账号须为 4~30 位字母或数字」），
-不再回落到框架默认的「Bad Request Exception」（2026-09-29 修正）。
+首页经 GET /api/banners 读取；失败回退静态 `DATA_BANNERS`。保存为原子写，保留 `.bak`。
 
-### 9.2 普通用户（2026-09-28 · 已上线本地验证）
+### 9.2 普通用户（2026-12-05 修订）
 
-**格式契约**（前后端同规则，前端 SMSK.validateCredential 自测覆盖）：
-账号 `^[A-Za-z0-9]{4,30}$`；密码 6~64 位。无手机/邮箱等任何验证渠道。
-存储：`user_data/accounts.json`（scrypt 盐+哈希，绝不落明文）+ `user_data/sessions.json`
-（令牌 "u."+randomBytes(32).hex，7 天有效，登出即删）。
+**格式契约**：账号 `^[A-Za-z0-9]{4,30}$`；密码 6~64 位（常量见
+`server/src/common/contracts.ts`，前端 `validateCredential` 同规则）。
+存储：`server/runtime_data/user/accounts.json`（scrypt 盐+哈希）+
+`sessions.json`（令牌 "u."+randomBytes(32).hex，7 天有效，登出/改密即失效）。
 
-**头像契约**（2026-09-28 新增）：仅 JPG/JPEG/PNG（服务端魔数校验，杜绝伪造扩展名）；
-裁剪输出 256×256 PNG，base64 传输（解码后 ≤1MB，JSON body 上限 2MB 见 main.ts）；
-存 `user_data/avatars/<account>.{png|jpg}`（换格式上传自动清旧文件，GET 即时 no-store）。
-前端 `user/avatar.service.ts`：页头默认字母头像（auth.service 渲染）→ 拉取替换 →
-悬停白框菜单"更改头像" → 文件选择（前端预验类型/大小）→ 拖拽平移 + 滚轮/滑杆
-缩放的圆形裁剪弹层 → 确认上传即时刷新页头。
+**头像**：仅 JPG/JPEG/PNG（魔数校验），解码后 ≤1MB；存
+`runtime_data/user/avatars/<account>.{png|jpg}`；GET 带 ETag + private 缓存，
+304 减少重复下载。
 
 | 方法 | 路径 | 入参 | 出参 | 错误 |
 | :--- | :--- | :--- | :--- | :--- |
-| POST | /api/user/signup | { account, password } | { saved: true, token, account }（注册即登录） | 400 格式非法；409 账号已注册 |
-| POST | /api/user/signin | { account, password } | { success: true, token, account } | 401 账号或密码错误 |
-| POST | /api/user/signout | { token } | { success: true } | — |
-| GET | /api/user/me | ?token= | { account } | 401 令牌无效/过期 |
-| GET | /api/user/avatar | ?token= | PNG/JPEG 图片字节（Cache-Control: no-store） | 401 令牌无效；404 尚未设置 |
-| PUT | /api/user/avatar | { token, image: base64 } | { saved: true } | 400 非 PNG/JPG 魔数或解码后 >1MB；401 令牌无效 |
+| POST | /api/user/signup | { account, password } | { saved, account }（Set-Cookie） | 400 格式非法；409 账号已注册；429 限流 |
+| POST | /api/user/signin | { account, password } | { success, account }（Set-Cookie） | 401 账号或密码错误；429 锁定 |
+| POST | /api/user/signout | Cookie/Bearer | { success: true } | 401 未登录 |
+| GET | /api/user/me | Cookie/Bearer | { account } | 401 令牌无效/过期 |
+| GET | /api/user/avatar | Cookie/Bearer | PNG/JPEG 字节（ETag） | 401；404 尚未设置 |
+| PUT | /api/user/avatar | Cookie/Bearer + { image: base64 } | { saved: true } | 400 格式/大小；401 |
+| GET/PUT | /api/user/profile | Bearer（+ 资料） | { account, profile } / { saved } | 400 校验；401 |
+| PUT | /api/user/password | Cookie/Bearer + { oldPassword, newPassword } | { success } | 401 原密码错误 |
+| GET | /api/user/export | Cookie/Bearer | { account, createdAt, profile } | 401 |
+| DELETE | /api/user/account | Cookie/Bearer + { password } | { deleted: true } | 401 密码错误 |
 
-### 9.3 管理员（2026-09-28 · 已上线本地验证）
+### 9.3 管理员（2026-12-05 修订）
 
-**与 user 板块核心类完全独立实现**（service/repository/会话文件互不共享）：
-`administrator_data/accounts.json`（首次运行种子默认管理员 admin/admin123456）+
-`administrator_data/sessions.json`（令牌 "a." 前缀，7 天有效）。用户令牌在管理员
-校验上永远 401（前缀与会话存储双重隔离，防提权）。无公开注册接口；
-"管理员创建管理员"为后续扩展。
+**与 user 板块数据目录/令牌前缀隔离**（用户令牌在管理员接口永远 401）。
+`runtime_data/admin/accounts.json` 首次启动按 `ADMIN_INITIAL_PASSWORD` 种子（本地可
+自动生成随机口令到 `initial-admin-password.txt`），无公开注册入口。
 
 | 方法 | 路径 | 入参 | 出参 | 错误 |
 | :--- | :--- | :--- | :--- | :--- |
-| POST | /api/administrator/signin | { account, password } | { success: true, token, account } | 401 账号或密码错误 |
-| POST | /api/administrator/signout | { token } | { success: true } | — |
-| GET | /api/administrator/me | ?token= | { account } | 401 令牌无效/过期 |
+| POST | /api/administrator/signin | { account, password } | { success, account }（Set-Cookie） | 401；429 |
+| POST | /api/administrator/signout | Cookie/Bearer | { success } | 401 |
+| GET | /api/administrator/me | Cookie/Bearer | { account } | 401 |
+| PUT | /api/administrator/password | Cookie/Bearer + { oldPassword, newPassword } | { success } | 401 |
+| GET/POST | /api/administrator/accounts | Bearer（+ 新管理员） | 列表 / { created, account } | 401；409 |
+| POST | /api/administrator/reset-user-password | Cookie/Bearer + { account, newPassword } | { success } | 401；404 |
 
 ## 10. Git 工作流（定案）
 

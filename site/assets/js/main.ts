@@ -5,7 +5,7 @@
  *       所需服务（导航/导航收起/轮播/返回顶部）并启动；全站唯一装配点。
  * 加载依赖顺序（HTML 中 script 引入顺序，缺一不可）：
  *   assets/js: config/site.config.js → infrastructure/errors.js
- *   → infrastructure/dom.js → infrastructure/logger.js
+ *   → infrastructure/dom.js → infrastructure/api.js → infrastructure/logger.js
  *   → services/nav.service.js → services/nav-collapse.service.js
  *   → services/topbar.service.js → services/backtop.service.js
  *   → services/reveal.service.js
@@ -65,45 +65,103 @@ function bootstrap(): void {
 
   const pageId = document.body.getAttribute('data-page') || 'index';
 
-  // 导航服务：全站必备（缺失属关键节点故障，直接上抛 DomError）
-  const navService = SMSK.createNavService(SMSK.qs('#nav-list'), pageId, logger);
-  navService.highlight();
-  navService.bindMobileToggle();
+  /** emptyLifecycle —— 服务不可用时的空实现（降级不中断其余装配） */
+  function emptyLifecycle(): ServiceLifecycle {
+    return { start: function () {}, destroy: function () {} };
+  }
+
+  /** safeCreate —— 工厂调用守卫：单服务失败只记录，不阻断后续服务 */
+  function safeCreate<T>(name: string, factory: () => T, fallback: T): T {
+    try {
+      return factory();
+    } catch (e: unknown) {
+      logger.error(name, '服务装配失败，已降级',
+        { error: e instanceof Error ? e.message : String(e) });
+      return fallback;
+    }
+  }
+
+  // 导航服务：全站必备（缺失时降级，避免首页登录态等服务全部失效）
+  const navService = safeCreate<NavServiceApi>('nav', function () {
+    const service = SMSK.createNavService(SMSK.qs('#nav-list'), pageId, logger);
+    service.highlight();
+    service.bindMobileToggle();
+    return service;
+  }, {
+    highlight: function (): void {},
+    bindMobileToggle: function (): void {},
+  });
 
   // 导航收起服务：下滑收起/上滑展开（仅桌面端，工厂内部自判）
-  const navCollapseService =
-    SMSK.createNavCollapseService(SMSK.qs('.mainnav'), cfg.navCollapse, logger);
-  navCollapseService.start();
+  const navCollapseService = safeCreate<ServiceLifecycle>('nav-collapse', function () {
+    const service = SMSK.createNavCollapseService(SMSK.qs('.mainnav'), cfg.navCollapse, logger);
+    service.start();
+    return service;
+  }, emptyLifecycle());
 
-  // 顶部欢迎条：一次性收起服务（滚出视口后永久隐藏，全站内容页生效）
-  const topbarService = SMSK.createTopbarService(SMSK.qs('.topbar'), logger);
-  topbarService.start();
+  // 顶部欢迎条：一次性收起服务
+  const topbarService = safeCreate<ServiceLifecycle>('topbar', function () {
+    const service = SMSK.createTopbarService(SMSK.qs('.topbar'), logger);
+    service.start();
+    return service;
+  }, emptyLifecycle());
 
-  // 轮播：首页专属服务（index/assets/banner.service.js 与 data/banners.js 仅首页加载），
-  // 未加载该服务的页面降级为空实现（与"无轮播节点返回空实现"同语义）
-  const bannerService: ServiceLifecycle = SMSK.createBannerService
-    ? SMSK.createBannerService(
-        SMSK.qs('.banner'), cfg.banner, logger, window.SMSK.DATA_BANNERS || [])
-    : { start: function () {}, destroy: function () {} };
-  bannerService.start();
+  // 轮播：首页专属。优先 GET /api/banners；失败回退 data/banners.js。
+  // 任一数据源非法都只降级轮播本身，不影响登录态/导航/动画。
+  let realBanner: ServiceLifecycle | null = null;
+  const bannerHolder: ServiceLifecycle = {
+    start: function (): void { if (realBanner) { realBanner.start(); } },
+    destroy: function (): void { if (realBanner) { realBanner.destroy(); } },
+  };
+  const startBannerWith = function (slides: unknown, isFallback: boolean): void {
+    try {
+      realBanner = SMSK.createBannerService
+        ? SMSK.createBannerService(SMSK.qs('.banner'), cfg.banner, logger, slides)
+        : emptyLifecycle();
+      realBanner.start();
+    } catch (e: unknown) {
+      if (!isFallback && window.SMSK.DATA_BANNERS) {
+        logger.warn('banner', '接口数据非法，回退静态数据');
+        startBannerWith(window.SMSK.DATA_BANNERS, true);
+        return;
+      }
+      logger.error('banner', '轮播数据不可用，已跳过',
+        { error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+  if (SMSK.fetchBanners) {
+    SMSK.fetchBanners()
+      .then(function (slides: unknown): void { startBannerWith(slides, false); })
+      .catch(function (e: unknown): void {
+        logger.warn('banner', '轮播接口不可用，回退静态数据',
+          { error: e instanceof Error ? e.message : String(e) });
+        startBannerWith(window.SMSK.DATA_BANNERS || [], true);
+      });
+  } else {
+    startBannerWith(window.SMSK.DATA_BANNERS || [], true);
+  }
 
-  // 登录态：user 板块专属服务（user/assets/auth.service.js 由全站内容页加载），
-  // 未加载该服务的页面（如 admin 工具页）降级为空实现
-  const authService: ServiceLifecycle = SMSK.createAuthService
-    ? SMSK.createAuthService(SMSK.qs('.header-tools'), logger)
-    : { start: function () {}, destroy: function () {} };
-  authService.start();
+  // 登录态：user 板块专属服务，未加载该服务的页面降级
+  const authService = safeCreate<ServiceLifecycle>('auth', function () {
+    if (!SMSK.createAuthService) { return emptyLifecycle(); }
+    const service = SMSK.createAuthService(SMSK.qs('.header-tools'), logger);
+    service.start();
+    return service;
+  }, emptyLifecycle());
 
-  // 逐层显现：内容页区块滚动到视口才入场（首屏单元进页即播一次）；
-  // 未加载该服务的页面（登录/注册/管理员登录等）降级为空实现
-  const revealService: ServiceLifecycle = SMSK.createRevealService
-    ? SMSK.createRevealService(cfg.reveal, logger)
-    : { start: function () {}, destroy: function () {} };
-  revealService.start();
+  // 逐层显现
+  const revealService = safeCreate<ServiceLifecycle>('reveal', function () {
+    if (!SMSK.createRevealService) { return emptyLifecycle(); }
+    const service = SMSK.createRevealService(cfg.reveal, logger);
+    service.start();
+    return service;
+  }, emptyLifecycle());
 
-  const backtopService =
-    SMSK.createBacktopService(SMSK.qs('.backtop'), cfg.backtopThresholdPx, logger);
-  backtopService.start();
+  const backtopService = safeCreate<ServiceLifecycle>('backtop', function () {
+    const service = SMSK.createBacktopService(SMSK.qs('.backtop'), cfg.backtopThresholdPx, logger);
+    service.start();
+    return service;
+  }, emptyLifecycle());
 
   window.SMSK.app = {
     logger: logger,
@@ -111,7 +169,7 @@ function bootstrap(): void {
       nav: navService,
       navCollapse: navCollapseService,
       topbar: topbarService,
-      banner: bannerService,
+      banner: bannerHolder,
       auth: authService,
       reveal: revealService,
       backtop: backtopService

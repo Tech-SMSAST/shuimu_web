@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<!-- 隐私说明（site/privacy/index.html）：独立内容页，仅使用公用基础样式 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="robots" content="noindex">
+  <title>隐私说明 - 清华大学水木书院学生科学技术协会</title>
+  <link rel="stylesheet" href="../assets/css/common/base.css">
+  <style>
+    body { background: #f7f5fa; }
+    .privacy-wrap { max-width: 820px; margin: 48px auto; padding: 36px 40px; background: #fff;
+      border-radius: 14px; box-shadow: 0 10px 40px rgba(70, 20, 110, .08); line-height: 1.9; color: #333; }
+    h1 { color: #660874; font-size: 24px; margin: 0 0 6px; }
+    h2 { color: #660874; font-size: 16px; margin: 26px 0 8px; }
+    p, li { font-size: 14px; }
+    ul { padding-left: 20px; }
+    .muted { color: #838383; font-size: 13px; }
+    a { color: #d93379; }
+    @media (max-width: 640px) { .privacy-wrap { margin: 16px; padding: 24px 20px; } }
+  </style>
+</head>
+<body>
+  <main class="privacy-wrap">
+    <h1>隐私说明</h1>
+    <p class="muted">最后更新：2026-12-05</p>
+
+    <p>清华大学水木书院学生科学技术协会（以下简称"本站"）仅收集提供账号与资料功能所必需的信息。
+      本说明适用于本站账号体系（注册、登录、头像与个人资料）。</p>
+
+    <h2>1. 我们收集什么</h2>
+    <ul>
+      <li><b>账号与口令</b>：账号仅限 4~30 位字母或数字；口令仅以加盐 scrypt 哈希形式保存，服务端不保存明文。</li>
+      <li><b>个人资料（选填）</b>：姓名、邮箱、学号、个人简介，以及最后更新时间。</li>
+      <li><b>头像（选填）</b>：你上传并裁剪的图片（服务端仅接受 PNG/JPEG，解码后不超过 1MB）。</li>
+      <li><b>会话令牌</b>：登录后签发的随机令牌，用于保持登录状态，默认 7 天有效。</li>
+      <li><b>技术日志</b>：为保障安全与排障，服务端可能记录请求时间、路径、状态码与来源 IP。</li>
+    </ul>
+    <p>本站不收集手机号、身份证号、精确位置或第三方行为数据，也不使用广告跟踪脚本。</p>
+
+    <h2>2. 使用目的</h2>
+    <p>上述信息仅用于：账号注册与登录、页头登录态展示、个人资料维护、头像展示、
+      安全审计（异常登录与滥用防护）以及在你主动请求时导出或删除数据。</p>
+
+    <h2>3. 存储与共享</h2>
+    <p>数据存储于本站自建服务器，不向校外第三方出售或共享。除法律法规要求或保障系统安全所必需外，
+      不会主动披露。运行时数据目录位于 Web 文档根之外，文件权限仅服务进程可读写。</p>
+
+    <h2>4. 保存期限</h2>
+    <p>账号与资料在你主动注销前持续保存；会话令牌到期或登出后失效；
+      安全日志按运维需要短期保留。注销后账号、资料与头像将被删除（备份介质中的历史副本除外）。</p>
+
+    <h2>5. 你的权利</h2>
+    <ul>
+      <li><b>导出</b>：登录后在"个人信息设置"页点击"导出我的数据"，可下载 JSON 格式的账号与资料。</li>
+      <li><b>更正</b>：可在同一页面修改姓名、邮箱、学号与简介。</li>
+      <li><b>删除</b>：可在同一页面输入当前口令后注销账号，账号、资料与头像将被删除。</li>
+      <li><b>口令找回</b>：本站不收集邮箱验证渠道，忘记口令请联系科协管理员重置。</li>
+    </ul>
+
+    <h2>6. 安全措施</h2>
+    <p>口令使用 scrypt 加盐哈希；会话令牌保存在 HttpOnly + SameSite Cookie 中（浏览器脚本不可读取），并配套 CSRF 防护；登录与注册有频率限制与失败锁定；
+      管理操作需要独立的管理员会话。若发现安全问题，请通过科协公开渠道联系管理员。</p>
+
+    <h2>7. 变更</h2>
+    <p>本说明更新时会在本页标注日期。重大变更会在注册页或首页提示。</p>
+
+    <p style="margin-top:30px"><a href="../index/index.html">← 返回首页</a></p>
+  </main>
+</body>
+</html>

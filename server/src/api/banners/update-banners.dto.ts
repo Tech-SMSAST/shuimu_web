@@ -2,8 +2,9 @@
  * ============================================================================
  * 模块：API 板块 / 轮播内容 DTO（server/src/api/banners/update-banners.dto.ts）
  * 职责：定义 PUT /api/banners 的入参契约（class-validator 强类型校验，
- *       与前端 site/index/data/banners.js 的四接口契约一一对应）。
- * 依赖：class-validator / class-transformer（声明式校验与嵌套转换）。
+ *       与前端四接口契约一一对应）。管理员令牌走 Authorization: Bearer 头，
+ *       不再出现在请求体中。
+ * 依赖：class-validator / class-transformer。
  * ============================================================================
  */
 import { Type } from 'class-transformer';
@@ -48,7 +49,7 @@ export class BannerSlideDto {
   link?: BannerLinkDto | null;
 }
 
-/** UpdateBannersDto —— 保存请求体：幻灯片数组（1~8 张）+ 管理员令牌 */
+/** UpdateBannersDto —— 保存请求体：幻灯片数组（1~8 张） */
 export class UpdateBannersDto {
   @IsArray()
   @ArrayMinSize(1)
@@ -56,10 +57,4 @@ export class UpdateBannersDto {
   @ValidateNested({ each: true })
   @Type(() => BannerSlideDto)
   slides!: BannerSlideDto[];
-
-  /** 管理员令牌（"是否登录"参数：所有写操作统一携带，控制器先做强校验） */
-  @IsOptional()
-  @IsString()
-  @MaxLength(128)
-  token?: string;
 }

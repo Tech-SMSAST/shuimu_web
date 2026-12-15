@@ -1,0 +1,32 @@
+# =============================================================================
+# GitHub Actions CI（仓库根目录不可写时的放置位置）
+# 启用方式：复制到仓库根的 .github/workflows/ci.yml
+#    mkdir -p .github/workflows && cp server/deploy/ci.yml .github/workflows/ci.yml
+# =============================================================================
+name: ci
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: 安装前端依赖
+        run: npm ci
+      - name: 安装后端依赖
+        run: npm ci --prefix server
+      - name: 类型检查（site + server）
+        run: npm run typecheck
+      - name: 后端单元/服务测试
+        run: npm test
+      - name: 构建
+        run: npm run build
+      - name: 生成部署单元（校验编译产物齐全）
+        run: npm run build:deploy

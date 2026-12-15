@@ -50,6 +50,11 @@ export class UnifiedExceptionFilter implements ExceptionFilter {
         `未捕获异常 ${request?.method} ${request?.url}`,
         exception instanceof Error ? exception.stack : String(exception),
       );
+    } else if (status === 401 || status === 403 || status === 429) {
+      // 认证失败/限流留痕（不记录令牌/请求体），便于发现撞库与滥用
+      this.logger.warn(
+        `${status} ${request?.method} ${request?.url} ip=${request?.ip || 'unknown'}`,
+      );
     }
     const body: UnifiedErrorBody = {
       code: status,

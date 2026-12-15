@@ -3,6 +3,7 @@
  * 模块：API 板块 / 用户模块装配（server/src/api/user/user.module.ts）
  * 职责：装配 user 板块的控制器/服务/仓储，并把配置层的数据目录
  *       注入仓储实现（依赖倒置：service 只见抽象令牌）。
+ *       导出 UserService 供 administrator 板块做口令重置。
  * 依赖：@nestjs/common；配置层 'APP_CONFIG'；同目录仓储实现。
  * ============================================================================
  */
@@ -23,5 +24,6 @@ import { UserService } from './user.service';
       inject: ['APP_CONFIG'],
     },
   ],
+  exports: [UserService],
 })
 export class UserModule {}

@@ -90,6 +90,27 @@
 }
 .banner .dots button.active { background: #fff; }
 
+/* 自动播放暂停/继续按钮（无障碍：WCAG 2.2.2） */
+.banner .banner-pause {
+  position: absolute;
+  right: 24px;
+  bottom: 20px;
+  z-index: 6;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.25);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+}
+.banner .banner-pause:hover { background: rgba(0, 0, 0, 0.4); }
+
+@media (prefers-reduced-motion: reduce) {
+  .banner .slide,
+  .banner .dots button { transition: none; }
+}
+
 /* ######################## 2. 新闻动态 + 通知公告 双栏面板 ######################## */
 
 /* ---- 双栏布局 ---- */

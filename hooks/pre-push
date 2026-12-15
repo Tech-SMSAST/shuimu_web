@@ -25,5 +25,19 @@ if ! npx tsc -p server --noEmit; then
   exit 1
 fi
 
-echo "[pre-push] ✓ 类型检查全部通过，放行推送。"
+echo "[pre-push] 正在执行后端单元测试……"
+if ! npm --prefix server test; then
+  echo ""
+  echo "[pre-push] ✗ 后端测试失败，推送已被阻止。"
+  exit 1
+fi
+
+echo "[pre-push] 正在执行前端纯函数测试……"
+if ! npm run build:site >/dev/null 2>&1 || ! node --test tests/*.test.mjs; then
+  echo ""
+  echo "[pre-push] ✗ 前端测试失败，推送已被阻止。"
+  exit 1
+fi
+
+echo "[pre-push] ✓ 类型检查与单元测试全部通过，放行推送。"
 exit 0

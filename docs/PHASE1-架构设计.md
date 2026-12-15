@@ -9,7 +9,7 @@
 
 ### 1.1 系统定位
 
-本项目为**清华大学水木书院学生科学技术协会官网**，纯静态站点（HTML/CSS/JS，零构建依赖），内容架构参照电子系科协文档站（eesast/docs），视觉与语言风格严格遵循水木书院官网（smc.tsinghua.edu.cn，清华紫 `#660874`（PANTONE 259C）+ 渐变辅助玫红 `#D93379`）。
+本项目为**清华大学水木书院学生科学技术协会官网**，纯静态站点（HTML/CSS/JS，编译前零运行时依赖（行为脚本由 tsc 编译）），内容架构参照电子系科协文档站（eesast/docs），视觉与语言风格严格遵循水木书院官网（smc.tsinghua.edu.cn，清华紫 `#660874`（PANTONE 259C）+ 渐变辅助玫红 `#D93379`）。
 
 站点定位为「展示 + 导航」型门户：首页承担书院门户式版面（横幅、新闻/公告），四个资料板块页（编程语言介绍 / 开发工具 / Web 开发 / 学校资源）为占位页，内容后续由科协成员补充；关于我们页承载科协简介，用户/管理员账号体系与轮播管理页见 [ARCHITECTURE.md](ARCHITECTURE.md) §9。
 
@@ -65,7 +65,7 @@ shuimu-web/
     ├── languages/index.html       # 编程语言 Languages（占位页）
     ├── tools/index.html           # 开发工具 Tools（占位页）
     ├── web/index.html             # Web 开发 Web（占位页）
-    ├── essentials/index.html      # 学校资源 School Resources（占位页）
+    ├── school-resources/index.html      # 学校资源 School Resources（占位页）
     ├── about/index.html           # 关于我们 About Us（科协简介）
     ├── tsconfig.json              # 前端 TS 编译配置（strict，原位产出 .js）
     └── assets/                    # 全站共享资源（板块私有资源放各板块文件夹）
@@ -76,7 +76,7 @@ shuimu-web/
         │   ├── administrator/     #   管理员板块：administrator.css（深色控制台）
         │   ├── admin/             #   管理页板块：admin.css（自内联抽出）
         │   ├── about/             #   关于我们板块：about.css（简介双栏/统计卡）
-        │   └── languages|tools|web|essentials/   # 四个资料板块：同名 css（空占位）
+        │   └── languages|tools|web|school-resources/   # 四个资料板块：同名 css（空占位）
         └── js/                    # 公用行为层：TS 源码入库，编译产物 .js 不入库
             ├── types.d.ts         #   类型层：window.SMSK 命名空间与共享契约声明
             ├── config/site.config.ts  #   配置层：SiteConfig 契约唯一实现

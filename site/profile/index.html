@@ -2,7 +2,7 @@
 <!-- ============================================================
      页面：个人信息设置页（profile）｜页面标识 data-page="profile"
      内容：左头像卡（大头像 + 账号 + 更换头像）+ 右表单卡（基本信息：
-           姓名 / 邮箱 / 学号 / 个人简介，保存后写 user_data/<账号>/profile.json）
+           姓名 / 邮箱 / 学号 / 个人简介，保存后写 server/runtime_data/user/<账号>/profile.json）
      门槛：未登录自动跳转登录页（profile.ts 引导）；导航无本页入口不高亮
      依赖：assets/css/{base,layout,footer,subpage}.css + css/profile/profile.css
            + assets/js/main.js 装配 + auth/avatar 服务 + assets/profile.js
@@ -11,6 +11,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="robots" content="noindex">
   <title>个人信息设置 - 清华大学水木书院学生科学技术协会</title>
   <meta name="description" content="水木书院科协官网个人信息设置：维护头像、姓名、邮箱、学号与个人简介。">
   <link rel="stylesheet" href="../assets/css/common/base.css">
@@ -132,6 +134,40 @@
                 <button type="submit" class="btn-primary" id="btn-save">保存修改</button>
               </div>
             </form>
+
+            <!-- 账户安全：修改口令 / 导出数据 / 注销账号（均走 Bearer 头） -->
+            <div class="profile-tabs" style="margin-top:26px"><span class="tab active">账户安全</span></div>
+            <form id="password-form" novalidate>
+              <div class="field">
+                <label for="f-old-password">当前密码</label>
+                <input id="f-old-password" type="password" maxlength="64" autocomplete="current-password">
+              </div>
+              <div class="field">
+                <label for="f-new-password">新密码（6~64 位）</label>
+                <input id="f-new-password" type="password" maxlength="64" autocomplete="new-password">
+              </div>
+              <div class="form-ops">
+                <span class="form-msg" id="password-msg" role="status"></span>
+                <button type="submit" class="btn-primary" id="btn-password">修改口令</button>
+              </div>
+            </form>
+
+            <div class="form-ops" style="margin-top:14px">
+              <button type="button" class="btn-ghost" id="btn-export">导出我的数据</button>
+            </div>
+
+            <div class="profile-tabs" style="margin-top:26px"><span class="tab active">注销账号</span></div>
+            <p style="color:#838383;font-size:13px;line-height:1.7">
+              注销会删除账号、资料与头像，且无法恢复。请先导出需要保留的数据。
+            </p>
+            <div class="field">
+              <label for="f-delete-password">输入当前密码以确认</label>
+              <input id="f-delete-password" type="password" maxlength="64" autocomplete="current-password">
+            </div>
+            <div class="form-ops">
+              <span class="form-msg" id="delete-msg" role="status"></span>
+              <button type="button" class="btn-ghost" id="btn-delete" style="color:#b3261e">注销账号</button>
+            </div>
           </div>
 
         </div>
@@ -192,6 +228,7 @@
   <script src="../assets/js/config/site.config.js"></script>
   <script src="../assets/js/infrastructure/errors.js"></script>
   <script src="../assets/js/infrastructure/dom.js"></script>
+  <script src="../assets/js/infrastructure/api.js"></script>
   <script src="../assets/js/infrastructure/logger.js"></script>
   <script src="../assets/js/services/nav.service.js"></script>
   <script src="../assets/js/services/backtop.service.js"></script>

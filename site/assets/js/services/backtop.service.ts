@@ -37,7 +37,8 @@ function createBacktopService(btn: HTMLElement | null, thresholdPx: number,
       unbindScroll = SMSK.on(window, 'scroll', function () {
         btn.classList.toggle('show', window.scrollY > thresholdPx);
       });
-      unbindClick = SMSK.on(btn, 'click', function () {
+      unbindClick = SMSK.on(btn, 'click', function (ev: Event) {
+        ev.preventDefault();
         window.scrollTo({ top: 0, behavior: 'smooth' });
         logger.info('backtop', '用户点击返回顶部', { fromY: window.scrollY });
       });

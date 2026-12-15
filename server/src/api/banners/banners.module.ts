@@ -21,7 +21,8 @@ import { BannersService } from './banners.service';
     BannersService,
     {
       provide: BANNER_SLIDES_REPOSITORY,
-      useFactory: (config: ServerConfig) => new BannersFileRepository(config.bannersFile),
+      useFactory: (config: ServerConfig) =>
+        new BannersFileRepository(config.bannersFile, config.bannersSeedFile),
       inject: ['APP_CONFIG'],
     },
   ],

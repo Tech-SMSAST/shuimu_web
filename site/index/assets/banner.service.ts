@@ -14,11 +14,15 @@
  */
 window.SMSK = window.SMSK || ({} as SMSKNamespace);
 
-/** BannerRuntimeState —— 轮播运行态（当前索引/定时器句柄/启动标记） */
+/** BANNERS_API —— 轮播数据接口（公开读取；首页优先走 API，失败回退静态数据） */
+const BANNERS_API = '/api/banners';
+
+/** BannerRuntimeState —— 轮播运行态（当前索引/定时器句柄/启动标记/暂停态） */
 interface BannerRuntimeState {
   current: number;
   timer: number | null;
   started: boolean;
+  paused: boolean;
 }
 
 /**
@@ -62,6 +66,9 @@ function validateBannerSlides(input: unknown): string | null {
       if (link.label !== undefined && typeof link.label !== 'string') {
         return 'banners[' + i + '].link.label 须为字符串';
       }
+      if (!SMSK.isSafeHref(link.href)) {
+        return 'banners[' + i + '].link.href 协议不安全（仅允许 http(s) 或站内路径）';
+      }
     }
   }
   return null;
@@ -101,7 +108,7 @@ function _buildSlide(slide: BannerSlide, index: number): HTMLElement {
     text.textContent = slide.description;
     inner.appendChild(text);
   }
-  if (slide.link && slide.link.href) {
+  if (slide.link && slide.link.href && SMSK.isSafeHref(slide.link.href)) {
     const btns = document.createElement('div');
     btns.className = 'btns';
     const a = document.createElement('a');
@@ -150,6 +157,25 @@ function _renderDots(slideEls: HTMLElement[], dotsWrap: HTMLElement | null,
 }
 
 /**
+ * fetchBanners —— 从后端读取轮播数据（公开接口）
+ * 返回：slides 原始数据（unknown，交由 validateBannerSlides 校验）
+ * 说明：首页优先使用 API；失败时由 main.ts 回退静态 DATA_BANNERS。
+ */
+function fetchBanners(): Promise<unknown> {
+  if (!SMSK.authFetch) {
+    return Promise.reject(new Error('api.js 未加载'));
+  }
+  return SMSK.authFetch(BANNERS_API).then(function (r: Response): Promise<unknown> {
+    if (!r.ok) {
+      throw new Error('轮播接口 HTTP ' + r.status);
+    }
+    return r.json().then(function (body: unknown): unknown {
+      return (body as { slides?: unknown }).slides;
+    });
+  });
+}
+
+/**
  * createBannerService —— 首页轮播服务工厂（契约守卫 + 委托控制器）
  * 职责：校验配置与数据契约，通过后交由控制器实现生命周期
  * Globals Used: 无（数据经参数注入，不直接读取 SMSK.DATA_BANNERS）
@@ -188,9 +214,18 @@ function _createBannerController(root: HTMLElement, config: BannerConfig,
                                  logger: Logger, slides: BannerSlide[]): ServiceLifecycle {
   const slideEls = _renderSlides(root, slides);
   const dotsWrap = SMSK.qs('.dots', root);
-  const state: BannerRuntimeState = { current: 0, timer: null, started: false };
+  // 尊重系统"减少动态效果"设置：默认不自动播放，用户仍可手动开启
+  const reduceMotion = typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const state: BannerRuntimeState = {
+    current: 0,
+    timer: null,
+    started: false,
+    paused: !config.autoplay || reduceMotion,
+  };
+  let pauseBtn: HTMLButtonElement | null = null;
 
-  /** _activate —— 内部辅助：把第 idx 张设为唯一激活态（幻灯片与指示点） */
+  /** _activate —— 把第 idx 张设为唯一激活态（幻灯片与指示点） */
   function _activate(idx: number): void {
     state.current = idx;
     for (let i = 0; i < slideEls.length; i++) {
@@ -201,24 +236,66 @@ function _createBannerController(root: HTMLElement, config: BannerConfig,
     }
   }
 
+  /** _stopTimer —— 清除自动播放定时器 */
+  function _stopTimer(): void {
+    if (state.timer !== null) {
+      window.clearInterval(state.timer);
+      state.timer = null;
+    }
+  }
+
+  /** _startTimer —— 启动自动播放定时器（幂等） */
+  function _startTimer(): void {
+    _stopTimer();
+    state.timer = window.setInterval(function () {
+      _activate(nextIndex(state.current, slideEls.length));
+    }, config.intervalMs);
+  }
+
+  /** _syncPauseButton —— 同步暂停按钮文案与 aria 状态 */
+  function _syncPauseButton(): void {
+    if (!pauseBtn) { return; }
+    pauseBtn.textContent = state.paused ? '播放轮播' : '暂停轮播';
+    pauseBtn.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
+  }
+
+  /** _setPaused —— 暂停/继续自动播放 */
+  function _setPaused(paused: boolean): void {
+    state.paused = paused;
+    if (paused) {
+      _stopTimer();
+    } else {
+      _startTimer();
+    }
+    _syncPauseButton();
+  }
+
   return {
-    /** start —— 启动轮播（幂等；autoplay 时按 intervalMs 定时切换） */
+    /** start —— 启动轮播（幂等；autoplay 且未暂停时按 intervalMs 定时切换） */
     start: function (): void {
       if (state.started || slideEls.length === 0) { return; }
       state.started = true;
       _renderDots(slideEls, dotsWrap, _activate);
       _activate(state.current);
       if (config.autoplay) {
-        state.timer = window.setInterval(function () {
-          _activate(nextIndex(state.current, slideEls.length));
-        }, config.intervalMs);
+        pauseBtn = document.createElement('button');
+        pauseBtn.type = 'button';
+        pauseBtn.className = 'banner-pause';
+        pauseBtn.addEventListener('click', function () { _setPaused(!state.paused); });
+        root.appendChild(pauseBtn);
+        _syncPauseButton();
+        if (!state.paused && slideEls.length > 1) { _startTimer(); }
       }
-      logger.info('banner', '轮播已启动（数据驱动）', { total: slideEls.length,
-        autoplay: config.autoplay, intervalMs: config.intervalMs });
+      logger.info('banner', '轮播已启动（数据驱动）', {
+        total: slideEls.length,
+        autoplay: config.autoplay && !reduceMotion,
+        intervalMs: config.intervalMs,
+      });
     },
-    /** destroy —— 停止定时器并复位（供测试/页面卸载清理） */
+    /** destroy —— 停止定时器、移除控制按钮并复位（供测试/页面卸载清理） */
     destroy: function (): void {
-      if (state.timer) { window.clearInterval(state.timer); state.timer = null; }
+      _stopTimer();
+      if (pauseBtn) { pauseBtn.remove(); pauseBtn = null; }
       state.started = false;
       logger.info('banner', '轮播已停止');
     }
@@ -227,4 +304,5 @@ function _createBannerController(root: HTMLElement, config: BannerConfig,
 
 window.SMSK.nextIndex = nextIndex;
 window.SMSK.validateBannerSlides = validateBannerSlides;
+window.SMSK.fetchBanners = fetchBanners;
 window.SMSK.createBannerService = createBannerService;

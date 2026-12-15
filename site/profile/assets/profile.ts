@@ -1,52 +1,56 @@
 /**
  * ============================================================================
  * 模块：个人信息设置页脚本（profile/assets/profile.ts）
- * 职责：登录门槛（未登录跳转登录页）→ 拉取本人资料回填表单 →
- *       「保存修改」PUT /api/user/profile（前端预校验同后端规则）→
- *       结果提示；「重置」恢复已加载值；头像区复用 SMSK.avatar
- *       （已上传头像直接展示，未上传显示账号首字母；两处按钮均唤起裁剪编辑器）。
- * 说明：依赖同页先于本文件加载的 auth.service.js（SMSK.auth）；
- *       avatar.service.js 缺失时头像区降级为首字母，不阻断表单。
- * 封装：IIFE——页面专属脚本不向全局暴露任何符号，避免与其他页面脚本重名。
- * 类型：AuthApi / AvatarApi 见 assets/js/types.d.ts。
+ * 职责：登录门槛 → 拉取本人资料回填 → 保存资料；头像区复用 SMSK.avatar；
+ *       新增：修改口令、导出个人数据、注销账号（HttpOnly Cookie + CSRF 头）。
+ * 说明：令牌在 HttpOnly Cookie，写请求由 authFetch 自动附加 X-CSRF-Token；401/403 失效时回登录页。
+ * 封装：IIFE，不向全局暴露符号。
  * ============================================================================
  */
 (function (): void {
 
-  /** ProfileResponseBody —— GET /api/user/profile 响应体（profile 为 null=尚未填写） */
+  /** ProfileResponseBody —— GET /api/user/profile 响应体 */
   interface ProfileResponseBody {
     account: string;
     profile: { name: string; email: string; studentId: string; bio: string } | null;
   }
 
-  /** API 地址：同域反代（线上）优先；本地静态预览（:8123 等）指向后端 3000 */
-  const API: string = location.pathname.startsWith('/site/')
-    ? 'http://localhost:3000/api/user'
-    : '/api/user';
+  /** ExportBody —— GET /api/user/export 响应体 */
+  interface ExportBody {
+    account: string;
+    createdAt: string;
+    profile: { name: string; email: string; studentId: string; bio: string } | null;
+  }
 
-  /** EMAIL_PATTERN —— 前端预校验（与后端 user.service 同规则：空串放行） */
-  const EMAIL_PATTERN: RegExp = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  /** API 路径（基址由 infrastructure/api.ts 统一解析） */
+  const API = '/api/user';
 
-  /** requiredEl —— 内部辅助：按 id 取关键节点，缺失即显式抛错（不静默吞错） */
+  /** EMAIL_PATTERN —— 前端预校验（与后端同规则：空串放行） */
+  const EMAIL_PATTERN: RegExp = SMSK.CONTRACTS.emailPattern;
+
+  if (!SMSK.apiUrl || !SMSK.authFetch) {
+    throw new Error('[profile] 依赖缺失：infrastructure/api.js 需先于 profile.js 加载');
+  }
+
+  /** requiredEl —— 页面关键节点缺失即显式抛错 */
   function requiredEl<T extends HTMLElement>(id: string): T {
     const el = document.getElementById(id);
     if (!el) { throw new Error('[profile] 页面关键节点缺失（#' + id + '）'); }
     return el as T;
   }
 
-  /** authApi —— 登录态助手（auth.service.js 先于本文件加载；缺失即页面装配错误） */
+  function optionalEl<T extends HTMLElement>(id: string): T | null {
+    return document.getElementById(id) as T | null;
+  }
+
+  /** authApi —— 登录态助手 */
   if (!SMSK.auth) {
-    throw new Error('[profile] 依赖缺失：auth.service.js 需先于本文件加载（SMSK.auth 未挂载）');
+    throw new Error('[profile] 依赖缺失：auth.service.js 需先于本文件加载');
   }
   const authApi: AuthApi = SMSK.auth;
 
-  // ---- 登录门槛：未登录直接回登录页（不渲染表单交互） ----
-  if (!authApi.isLoggedin()) {
-    location.replace('../user/signin.html');
-    return;
-  }
-  const account: string = authApi.getAccount();
-  const token: string = authApi.getToken();
+  // 登录态以 HttpOnly Cookie 为准：不依赖 localStorage 缓存，资料接口 401 即跳登录
+  let account = '';
 
   const form = requiredEl<HTMLFormElement>('profile-form');
   const nameInput = requiredEl<HTMLInputElement>('f-name');
@@ -65,7 +69,7 @@
   let loaded: { name: string; email: string; studentId: string; bio: string } =
     { name: '', email: '', studentId: '', bio: '' };
 
-  /** fillForm —— 内部辅助：按资料对象回填四个字段并刷新字数 */
+  /** fillForm —— 按资料对象回填四个字段并刷新字数 */
   function fillForm(p: { name: string; email: string; studentId: string; bio: string }): void {
     nameInput.value = p.name;
     emailInput.value = p.email;
@@ -74,12 +78,12 @@
     updateBioCount();
   }
 
-  /** updateBioCount —— 内部辅助：简介字数实时展示 */
+  /** updateBioCount —— 简介字数实时展示 */
   function updateBioCount(): void {
     bioCount.textContent = bioInput.value.length + ' / 500';
   }
 
-  /** showMsg —— 内部辅助：结果提示（ok 绿 / err 红），3.5s 后自动清空 */
+  /** showMsg —— 结果提示（ok 绿 / err 红），3.5s 后自动清空 */
   function showMsg(text: string, ok: boolean): void {
     msg.textContent = text;
     msg.className = 'form-msg' + (ok ? ' ok' : ' err');
@@ -88,12 +92,40 @@
     }, 3500);
   }
 
-  /** loadAvatar —— 内部辅助：已上传头像贴大图，否则首字母兜底（avatar 服务缺失不阻断） */
+  /** showInline —— 子表单提示 */
+  function showInline(el: HTMLElement | null, text: string, ok: boolean): void {
+    if (!el) { return; }
+    el.textContent = text;
+    el.className = 'form-msg' + (ok ? ' ok' : ' err');
+  }
+
+  /** readError —— 非 2xx → 可读 message */
+  function readError(r: Response): Promise<string> {
+    return r.json().then(
+      function (body: unknown): string {
+        const message = (body as { message?: unknown }).message;
+        return typeof message === 'string' ? message : 'HTTP ' + r.status;
+      },
+      function (): string { return 'HTTP ' + r.status; },
+    );
+  }
+
+  /** handleAuthExpired —— 401/403 清本地态并回登录页 */
+  function handleAuthExpired(r: Response): boolean {
+    if (r.status === 401 || r.status === 403) {
+      authApi.logout();
+      location.replace('../user/signin.html');
+      return true;
+    }
+    return false;
+  }
+
+  /** loadAvatar —— 已上传头像贴大图，否则首字母兜底 */
   function loadAvatar(): void {
     letterEl.textContent = account.charAt(0).toUpperCase();
     const avatarApi: AvatarApi | undefined = SMSK.avatar;
     if (!avatarApi) { return; }
-    avatarApi.load(token).then(function (objectUrl: string | null): void {
+    avatarApi.load().then(function (objectUrl: string | null): void {
       if (objectUrl) {
         imgEl.src = objectUrl;
         imgEl.hidden = false;
@@ -102,7 +134,7 @@
     }).catch(function (): void { /* 拉取失败保持首字母兜底 */ });
   }
 
-  /** openAvatarEditor —— 内部辅助：唤起圆形裁剪编辑器（无 avatar 服务时提示不可用） */
+  /** openAvatarEditor —— 唤起圆形裁剪编辑器 */
   function openAvatarEditor(): void {
     if (SMSK.avatar) {
       SMSK.avatar.openEditor();
@@ -111,37 +143,38 @@
     }
   }
 
-  // ---- 头部信息：账号 + 姓名（有资料时副行显示姓名） ----
-  accountEl.textContent = account;
-  loadAvatar();
-
-  // ---- 拉取资料回填（失败提示但保留可编辑表单，保存时以后端为准） ----
-  fetch(API + '/profile?token=' + encodeURIComponent(token))
+  // ---- 拉取资料回填（Cookie 会话） ----
+  SMSK.authFetch(API + '/profile')
     .then(function (res: Response): Promise<ProfileResponseBody> {
-      if (!res.ok) { throw new Error('HTTP ' + res.status); }
+      if (handleAuthExpired(res)) { throw new Error('登录已失效'); }
+      if (!res.ok) { return readError(res).then(function (m) { throw new Error(m); }); }
       return res.json();
     })
     .then(function (body: ProfileResponseBody): void {
+      account = body.account;
+      accountEl.textContent = account;
       if (body.profile) { loaded = body.profile; }
       fillForm(loaded);
       if (loaded.name) { sideSub.textContent = loaded.name; }
+      loadAvatar();
     })
-    .catch(function (): void {
-      showMsg('资料加载失败，请刷新重试', false);
+    .catch(function (e: unknown): void {
+      if (e instanceof Error && e.message === '登录已失效') { return; }
+      showMsg('资料加载失败：' + (e instanceof Error ? e.message : '网络异常'), false);
     });
 
-  // ---- 简介：字数提示；两处「更改头像」按钮均唤起编辑器 ----
+  // ---- 简介字数；两处「更改头像」按钮 ----
   bioInput.addEventListener('input', updateBioCount);
   requiredEl<HTMLButtonElement>('btn-avatar').addEventListener('click', openAvatarEditor);
   requiredEl<HTMLButtonElement>('btn-avatar-camera').addEventListener('click', openAvatarEditor);
 
-  // ---- 重置：恢复到已加载的服务端值 ----
+  // ---- 重置：恢复已加载的服务端值 ----
   requiredEl<HTMLButtonElement>('btn-reset').addEventListener('click', function (): void {
     fillForm(loaded);
     showMsg('已恢复上次保存的内容', true);
   });
 
-  // ---- 保存：前端预校验（长度/邮箱）→ PUT /api/user/profile ----
+  // ---- 保存资料 ----
   form.addEventListener('submit', function (ev: Event): void {
     ev.preventDefault();
     const name: string = nameInput.value.trim();
@@ -155,21 +188,111 @@
     if (bio.length > 500) { showMsg('个人简介不能超过 500 字', false); return; }
 
     saveBtn.disabled = true;
-    fetch(API + '/profile', {
+    SMSK.authFetch(API + '/profile', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: token, name: name, email: email, studentId: studentId, bio: bio })
+      body: JSON.stringify({ name: name, email: email, studentId: studentId, bio: bio }),
     }).then(function (res: Response): Promise<{ saved: boolean }> {
-      if (!res.ok) { throw new Error('HTTP ' + res.status); }
+      if (handleAuthExpired(res)) { throw new Error('登录已失效'); }
+      if (!res.ok) { return readError(res).then(function (m) { throw new Error(m); }); }
       return res.json();
     }).then(function (): void {
       loaded = { name: name, email: email, studentId: studentId, bio: bio };
       if (name) { sideSub.textContent = name; }
       showMsg('保存成功', true);
     }).catch(function (err: unknown): void {
+      if (err instanceof Error && err.message === '登录已失效') { return; }
       showMsg('保存失败：' + (err instanceof Error ? err.message : '网络异常'), false);
     }).finally(function (): void {
       saveBtn.disabled = false;
     });
   });
+
+  // ---- 修改口令 ----
+  const pwdForm = optionalEl<HTMLFormElement>('password-form');
+  const pwdMsg = optionalEl<HTMLElement>('password-msg');
+  if (pwdForm) {
+    pwdForm.addEventListener('submit', function (ev: Event): void {
+      ev.preventDefault();
+      const oldPwd = requiredEl<HTMLInputElement>('f-old-password').value;
+      const newPwd = requiredEl<HTMLInputElement>('f-new-password').value;
+      if (newPwd.length < 6 || newPwd.length > 64) {
+        showInline(pwdMsg, '新密码长度须为 6~64 位', false);
+        return;
+      }
+      showInline(pwdMsg, '正在提交……', true);
+      SMSK.authFetch(API + '/password', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ oldPassword: oldPwd, newPassword: newPwd }),
+      }).then(function (r: Response) {
+        if (handleAuthExpired(r)) { return null; }
+        if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
+        return r.json() as Promise<{ success: boolean }>;
+      }).then(function (body: { success: boolean } | null): void {
+        if (!body) { return; }
+        requiredEl<HTMLInputElement>('f-old-password').value = '';
+        requiredEl<HTMLInputElement>('f-new-password').value = '';
+        showInline(pwdMsg, '口令已修改；其它设备上的会话已失效。', true);
+      }).catch(function (e: unknown): void {
+        showInline(pwdMsg, '修改失败：' + (e instanceof Error ? e.message : '网络异常'), false);
+      });
+    });
+  }
+
+  // ---- 导出个人数据 ----
+  const exportBtn = optionalEl<HTMLButtonElement>('btn-export');
+  if (exportBtn) {
+    exportBtn.addEventListener('click', function (): void {
+      SMSK.authFetch(API + '/export')
+        .then(function (r: Response) {
+          if (handleAuthExpired(r)) { return null; }
+          if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
+          return r.json() as Promise<ExportBody>;
+        })
+        .then(function (body: ExportBody | null): void {
+          if (!body) { return; }
+          const blob = new Blob([JSON.stringify(body, null, 2)], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = 'shuimu-profile-' + body.account + '.json';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(function (): void { URL.revokeObjectURL(url); }, 1000);
+        })
+        .catch(function (e: unknown): void {
+          showMsg('导出失败：' + (e instanceof Error ? e.message : '网络异常'), false);
+        });
+    });
+  }
+
+  // ---- 注销账号（口令复核，成功后清本地态） ----
+  const deleteBtn = optionalEl<HTMLButtonElement>('btn-delete');
+  const deleteMsg = optionalEl<HTMLElement>('delete-msg');
+  if (deleteBtn) {
+    deleteBtn.addEventListener('click', function (): void {
+      const pwdInput = optionalEl<HTMLInputElement>('f-delete-password');
+      const password = pwdInput ? pwdInput.value : '';
+      if (!password) { showInline(deleteMsg, '请输入当前密码以确认注销', false); return; }
+      if (!window.confirm('确定注销账号？账号、资料与头像将被删除且无法恢复。')) { return; }
+      SMSK.authFetch(API + '/account', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: password }),
+      }).then(function (r: Response) {
+        if (handleAuthExpired(r)) { return null; }
+        if (!r.ok) { return readError(r).then(function (m) { throw new Error(m); }); }
+        return r.json() as Promise<{ deleted: boolean }>;
+      }).then(function (body: { deleted: boolean } | null): void {
+        if (!body) { return; }
+        authApi.logout();
+        window.alert('账号已注销');
+        location.replace('../index/index.html');
+      }).catch(function (e: unknown): void {
+        showInline(deleteMsg, '注销失败：' + (e instanceof Error ? e.message : '网络异常'), false);
+      });
+    });
+  }
 })();

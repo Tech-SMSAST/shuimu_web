@@ -37,6 +37,8 @@ site/profile/assets/*.js
 # 后端敏感配置与本地数据（只存服务器，绝不入库）
 .env
 .env.*
+# 示例配置需要入库（上面 .env.* 会误伤，这里显式放行）
+!server/.env.example
 *.sqlite
 *.sqlite-journal
 *.db
@@ -44,3 +46,6 @@ site/profile/assets/*.js
 # 账号运行时数据（密码哈希与会话令牌，服务端自动创建，绝不入库）
 user_data/
 administrator_data/
+server/runtime_data/
+server/build/
+server/.tmp-e2e/

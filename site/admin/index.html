@@ -12,6 +12,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <meta name="robots" content="noindex">
   <title>轮播管理 - 水木书院科协官网</title>
   <link rel="stylesheet" href="../assets/css/common/base.css">
   <link rel="stylesheet" href="../assets/css/common/layout.css">
@@ -38,14 +40,50 @@
     <div class="status" id="status">正在加载……</div>
     <div id="slides"></div>
     <p class="hint">
-      字段说明：主办方（选填，留空则不显示该行）；标题必填；介绍选填；跳转选填（留空则无按钮）。<br>
-      保存后首页轮播即时更新（强刷浏览器 Ctrl+F5 可见）。若提示无法连接后端：
-      在 server/ 目录运行 <b>npm run dev</b> 启动后端（端口 3000）。
+      字段说明：主办方（选填，留空则不显示该行）；标题必填；介绍选填；跳转选填（留空则无按钮，
+      仅支持 http(s) 或站内相对路径）。保存后首页刷新即可看到。
+      若提示无法连接后端：在 server/ 目录运行 <b>npm run dev</b>（端口 3000）。
     </p>
+
+    <!-- 管理员自助管理：改密 / 新建管理员 / 重置用户口令 -->
+    <details class="admin-tools" style="margin-top:22px">
+      <summary style="cursor:pointer;font-weight:600">账号管理（改密 / 新建管理员 / 重置用户口令）</summary>
+      <div style="display:grid;gap:18px;margin-top:14px">
+        <form id="admin-password-form" novalidate>
+          <h3 style="font-size:15px;margin:0 0 8px">修改我的口令</h3>
+          <input id="admin-old-password" type="password" maxlength="64" placeholder="当前密码" autocomplete="current-password" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <input id="admin-new-password" type="password" maxlength="64" placeholder="新密码（6~64 位）" autocomplete="new-password" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <div><span id="admin-password-msg" class="form-msg" role="status"></span>
+            <button class="btn primary" type="submit">确认修改</button></div>
+        </form>
+
+        <form id="admin-create-form" novalidate>
+          <h3 style="font-size:15px;margin:0 0 8px">新建管理员</h3>
+          <input id="admin-new-account" type="text" maxlength="30" placeholder="管理员账号（4~30 位字母或数字）" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <input id="admin-new-account-password" type="password" maxlength="64" placeholder="初始密码（6~64 位）" autocomplete="new-password" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <div><span id="admin-create-msg" class="form-msg" role="status"></span>
+            <button class="btn primary" type="submit">创建</button></div>
+        </form>
+
+        <form id="admin-reset-form" novalidate>
+          <h3 style="font-size:15px;margin:0 0 8px">重置普通用户口令</h3>
+          <input id="reset-user-account" type="text" maxlength="30" placeholder="用户账号" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <input id="reset-user-password" type="password" maxlength="64" placeholder="新密码（6~64 位）" autocomplete="new-password" style="display:block;width:100%;margin-bottom:8px;padding:8px">
+          <div><span id="admin-reset-msg" class="form-msg" role="status"></span>
+            <button class="btn primary" type="submit">重置</button></div>
+        </form>
+
+        <div>
+          <h3 style="font-size:15px;margin:0 0 8px">现有管理员</h3>
+          <p id="admin-list" style="color:#838383;font-size:13px">—</p>
+        </div>
+      </div>
+    </details>
   </div>
 
   <!-- 页面逻辑已抽出为 TypeScript 源码（assets/admin.ts），
        经 tsc 编译产出本文件引用的 assets/admin.js（产物不入库，本地构建） -->
+  <script src="../assets/js/infrastructure/api.js"></script>
   <script src="assets/admin.js"></script>
 </body>
 </html>

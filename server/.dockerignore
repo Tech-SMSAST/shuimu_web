@@ -1,0 +1,8 @@
+node_modules
+dist
+build
+runtime_data
+assets-library
+test
+.git
+*.log

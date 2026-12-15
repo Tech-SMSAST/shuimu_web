@@ -9,6 +9,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>清华大学水木书院学生科学技术协会 - 首页</title>
   <meta name="description" content="清华大学水木书院学生科学技术协会官方网站：编程语言、开发工具、Web 开发与学校资源资料。">
   <link rel="stylesheet" href="../assets/css/common/base.css">
@@ -73,8 +74,8 @@
   <div class="nav-mask"></div>
 
   <main>
-    <!-- 轮播横幅：内容数据在 site/index/data/banners.js（管理员维护），
-         由 banner.service.js 读取渲染；此处仅保留外壳与波纹符号 -->
+    <!-- 轮播横幅：运行时数据来自 GET /api/banners（管理员在 site/admin/ 维护）；
+         接口不可用时回退 data/banners.js 静态数据；此处仅保留外壳与波纹符号 -->
     <section class="banner">
       <!-- “水木”波纹装饰（定义一次，三张幻灯片复用） -->
       <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -187,6 +188,7 @@
   <script src="../assets/js/config/site.config.js"></script>
   <script src="../assets/js/infrastructure/errors.js"></script>
   <script src="../assets/js/infrastructure/dom.js"></script>
+  <script src="../assets/js/infrastructure/api.js"></script>
   <script src="../assets/js/infrastructure/logger.js"></script>
   <script src="assets/banner.service.js"></script>
   <script src="../assets/js/services/nav.service.js"></script>

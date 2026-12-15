@@ -15,14 +15,11 @@
   /** SigninResponseBody —— POST /api/user/signin 成功响应体 */
   interface SigninResponseBody {
     success: boolean;
-    token: string;
     account: string;
   }
 
-  /** API 地址：同域反代（线上）优先；本地静态预览（:8123 等）指向后端 3000 */
-  const API: string = location.pathname.startsWith('/site/')
-    ? 'http://localhost:3000/api/user'
-    : '/api/user';
+  /** API 路径：基址由 infrastructure/api.ts 统一解析 */
+  const API: string = SMSK.apiUrl('/api/user');
 
   /** requiredEl —— 内部辅助：按 id 取关键节点，缺失即显式抛错（不静默吞错） */
   function requiredEl(id: string): HTMLElement {
@@ -65,17 +62,21 @@
     submitBtn.textContent = '正在登录……';
     fetch(API + '/signin', {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ account: account, password: password })
     }).then(function (r: Response): Promise<SigninResponseBody> {
       if (!r.ok) {
-        return r.json().then(function (e: { message?: string }): never {
-          throw new Error((e && e.message) || ('HTTP ' + r.status));
-        });
+        return r.json().then(
+          function (e: { message?: string }): never {
+            throw new Error((e && e.message) || ('HTTP ' + r.status));
+          },
+          function (): never { throw new Error('HTTP ' + r.status); },
+        );
       }
       return r.json() as Promise<SigninResponseBody>;
     }).then(function (body: SigninResponseBody): void {
-      authApi.save({ token: body.token, account: body.account });
+      authApi.save({ account: body.account });
       location.href = '../index/index.html';
     }).catch(function (e: unknown): void {
       showMsg('登录失败：' + errMsg(e));

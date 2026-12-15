@@ -1,11 +1,21 @@
 # ARCHITECTURE.md —— 前后端逐文件架构文档（site/ + server/）
+
+> **2026-12-05 安全修订提示**：本文是逐文件历史台账。凡涉及以下内容的段落以
+> [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §6/§9 为准：
+> ① 浏览器会话改为 HttpOnly + SameSite=Strict Cookie（配套 CSRF Cookie 与
+>    `X-CSRF-Token`）；脚本/测试兼容 `Authorization: Bearer`；不再使用 `?token=`；
+> ② 管理员默认口令不再硬编码，改由 `ADMIN_INITIAL_PASSWORD` 注入；
+> ③ 运行时数据与轮播 JSON 落在 `server/runtime_data/`，__不再写 `site/index/data/banners.js`__；
+> ④ 首页轮播改为 `GET /api/banners`，静态数据仅兜底；
+> ⑤ `main.ts` 对可选服务做降级，单个数据源损坏不再中断登录态/动画装配。
+> 新增接口见 docs/ARCHITECTURE.md §9（改密、导出、注销、管理员管理、健康检查）。
 ## 0. 阅读约定
 
 1. 每个文件的章节第一行都标注**相对仓库根目录的路径**，方便直接定位。
 2. 凡是有点击、有后端请求的脚本，一律按 **「谁触发 → 走哪些分支 → 发什么请求 → 拿什么结果、显示在哪 → 打什么日志」** 来写；**兜底/安全分支必须写明**。
 3. 函数参数不写变量名，用通俗描述说清"传进去什么、能实现什么"。
 4. 术语只保留一条：**401 = 没登录或登录已过期；400 = 提交的内容不合法；409 = 与已有数据冲突（如重名）**。
-5. 后端接口地址规则（全站统一）：页面地址带 `/site/`（本地静态预览）时，请求发往 `http://localhost:3000`；线上（Nginx 同域反代）发往同域 `/api/...`。
+5. 后端接口地址规则（2026-12-05 修订）：由 `site/assets/js/infrastructure/api.ts` 统一判断——线上同域；`localhost`/`127.0.0.1` 且端口非 3000 时指向 `http://localhost:3000`。令牌统一走 `Authorization: Bearer`，不再使用 `?token=`。
 
 ---
 
@@ -446,7 +456,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 | _activate | 目标序号 | 把该张幻灯片与对应指示点设为唯一高亮 |
 
 **崩点专节（本页真正会让页面"坏一圈"的地方）**：
-- **分支 C 是全局性崩点**：main.ts 调本工厂时**没有兜底**，数据契约一抛错，装配就地中断——现象非常有辨识度：**排在前面的导航高亮 / 导航收起 / 欢迎条正常，排在后面的登录态、逐层显现、返回顶部全部失效**。触发条件任一即可：手工改坏 banners.js 格式、数据文件没加载（脚本标签被删——此时数据是空数组，同样不合法）、某条数据的标题为空。排障第一动作：看控制台 `[ConfigError]` 文案，字段路径直接指出哪条数据不合格。
+- **分支 C（2026-12-05 起已降级）**：main.ts 用 safeCreate/回退链包裹可选服务——接口数据非法时回退静态 `DATA_BANNERS`，仍非法则只跳过轮播并记录日志，不再中断登录态/逐层显现/返回顶部。
 - 分支 A 属双保险（正常走不到）；分支 B 与空实现都是安全降级。其余无崩点。
 
 ### 5.3 `site/index/data/banners.js`（轮播数据）
@@ -624,7 +634,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 > **耦合度结论先行**：站点骨架页（页头导航页脚全套），挂公用层 + auth/avatar
 > 两个服务（2.2.4）+ 本页专属脚本。后端来往：/api/user 的 GET/PUT profile
-> 与头像上传；资料落点在后端 user_data/<账号>/profile.json。
+> 与头像上传；资料落点在后端 runtime_data/user/<账号>/profile.json。
 > 登录门槛在本页脚本里：未登录进页即被送回登录页。
 
 ### 12.1 `site/profile/index.html`
@@ -805,8 +815,8 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 | :--- | :--- | :--- | :--- |
 | PORT | 3000 | HTTP 监听端口 | 非整数 / ≤0 / >65535 → **抛错，启动失败** |
 | BANNERS_FILE | \<仓库根\>/site/index/data/banners.js | 轮播数据文件路径 | **文件不存在 → 抛错，启动失败**（唯一做存在性强校验的配置） |
-| USER_DATA_DIR | \<仓库根\>/user_data | 用户数据目录 | 不存在不报错，由仓储按需自动创建 |
-| ADMIN_DATA_DIR | \<仓库根\>/administrator_data | 管理员数据目录 | 同上 |
+| USER_DATA_DIR | \<仓库根\>/server/runtime_data/user | 用户数据目录 | 不存在不报错，由仓储按需自动创建 |
+| ADMIN_DATA_DIR | \<仓库根\>/server/runtime_data/admin | 管理员数据目录 | 同上 |
 | CORS_ORIGINS | localhost:8123 / 8080 / 127.0.0.1:8123（逗号分隔） | 允许跨域调用的来源 | 无校验，原样切分去空 |
 
 - 日志：无（校验失败直接抛 `[ConfigError]` 文案的异常，走 15.1 的启动失败路径）。
@@ -827,7 +837,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 ## 18. 后端篇·用户板块（server/src/api/user/）
 
 > **耦合度结论先行**：服务前端 §7（登录/注册裸页）、§12（个人信息设置）、§2.2.4（页头登录态与头像）。
-> 数据全部落 `user_data/`（台账见 §21）。**管理员令牌（a. 前缀）在本板块所有接口上永远无效**——两套账号体系从文件到类完全隔离。
+> 数据全部落 `server/runtime_data/user/`（台账见 §21）。**管理员令牌（a. 前缀）在本板块所有接口上永远无效**——两套账号体系从文件到类完全隔离。
 
 ### 18.1 接口总表（`user.controller.ts` 对外暴露的全部 8 个接口）
 
@@ -838,10 +848,10 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 | POST /api/user/signup | 用户在注册页填完账号密码、点「注 册」按钮（或输入框内回车）时 | {账号, 密码} | `{saved:true, token, account}`——token 是 `u.` 开头的会话令牌；前端把"令牌+账号"存进浏览器后跳回首页，**注册完成即已登录** | 400：「账号须为 4~30 位字母或数字」/「密码长度须为 6~64 位」（多项不合法时用「；」连成一条）；409：「账号已被注册: 〈账号〉」 |
 | POST /api/user/signin | 用户在登录页点「登 录」按钮（或输入框内回车）时 | {账号, 密码} | `{success:true, token, account}`——同上，前端存好后跳回首页 | 400：同上两条格式文案；401：「账号或密码错误」（**账号不存在和密码错是同一句**，不泄露是否注册过） |
 | POST /api/user/signout | 用户点页头头像菜单里的「退出登录」时（页头脚本先发这个请求，再清本地登录态） | {token 当前令牌} | `{success:true}`——**令牌已经无效或不存在也照样返回成功**，注销流程永远走得通 | 400：仅当请求体里没带 token（正常前端不会发生） |
-| GET /api/user/me?token= | 每个内容页一打开，页头登录态脚本**自动**发（不需要任何点击），确认登录是否仍有效 | query：token | `{account:"账号名"}`——页头据此渲染头像和用户名 | 401：「登录已失效，请重新登录」——前端收到就清掉本地登录态，页头回落成「登录 / 注册」两个链接 |
-| GET /api/user/avatar?token= | 页头或资料页要显示头像时**自动**发 | query：token | **图片文件本身**（PNG/JPEG 字节，不是 JSON；响应标注不缓存，换头像立即生效） | 401：同第 4 行；404：「尚未设置头像」——前端据此显示账号首字母 |
+| GET /api/user/me（Bearer） | 每个内容页一打开，页头登录态脚本**自动**发（不需要任何点击），确认登录是否仍有效 | query：token | `{account:"账号名"}`——页头据此渲染头像和用户名 | 401：「登录已失效，请重新登录」——前端收到就清掉本地登录态，页头回落成「登录 / 注册」两个链接 |
+| GET /api/user/avatar（Bearer） | 页头或资料页要显示头像时**自动**发 | query：token | **图片文件本身**（PNG/JPEG 字节，不是 JSON；响应标注不缓存，换头像立即生效） | 401：同第 4 行；404：「尚未设置头像」——前端据此显示账号首字母 |
 | PUT /api/user/avatar | 用户在"更改头像"裁剪弹层里点「确认上传」时 | {token, image：裁好的 256×256 PNG 的 base64 文本} | `{saved:true}`——前端随即关掉弹层、自动重新拉取头像替换页头（不用刷新页面） | 400：「头像图片解码后须在 1MB 以内」/「仅支持 JPG/JPEG/PNG 格式的图片」（红字显示在弹层里，前端加前缀「上传失败：」）；401：「登录已失效，请重新登录」→ 弹层红字「上传失败：…」 |
-| GET /api/user/profile?token= | 用户进入个人信息设置页时**自动**发（回填表单） | query：token | `{account:"账号名", profile:{姓名,邮箱,学号,简介,更新时间} 或 null}`——**profile 为 null 表示从未保存过**，前端按空表单处理 | 401（令牌过期）或网络问题 → 前端不区分原因，一律红字「资料加载失败，请刷新重试」，表单保持空白可编辑 |
+| GET /api/user/profile（Bearer） | 用户进入个人信息设置页时**自动**发（回填表单） | query：token | `{account:"账号名", profile:{姓名,邮箱,学号,简介,更新时间} 或 null}`——**profile 为 null 表示从未保存过**，前端按空表单处理 | 401（令牌过期）或网络问题 → 前端不区分原因，一律红字「资料加载失败，请刷新重试」，表单保持空白可编辑 |
 | PUT /api/user/profile | 用户在资料页点「保存修改」按钮（或表单内回车）时 | {token, 姓名?/邮箱?/学号?/简介?}——**留空的字段后端存成空串（= 清空该项）** | `{saved:true}`——前端绿字「保存成功」并刷新左栏副行姓名 | 400：「姓名长度须不超过 30 字」「邮箱长度须不超过 120 字符」「学号长度须不超过 20 字符」「个人简介长度须不超过 500 字」「邮箱格式不正确」（多项「；」连接）；401：同第 4 行文案——前端红字「保存失败：登录已失效，请重新登录」 |
 
 （控制器本身无业务——每行就是"收 DTO → 转调 service 同名方法 → 原样返回"，所以 18.3 的每个方法就是本表一行的真正处理函数。）
@@ -864,7 +874,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 - **signup(账号, 密码)** —— 对应表第 1 行 `POST /signup`：
   - **分支 A｜重名**：账号表里已有同名 → **409**「账号已被注册: 〈账号〉」，落盘不发生；
-  - **分支 B｜通过**：生成独立盐 → scrypt 加盐哈希（**明文密码不落任何地方**）→ 追加进账号表 → 创建 `user_data/<账号>/` 专属目录 → 签发会话令牌返回。日志：「新用户注册: 〈账号〉」。
+  - **分支 B｜通过**：生成独立盐 → scrypt 加盐哈希（**明文密码不落任何地方**）→ 追加进账号表 → 创建 `runtime_data/user/<账号>/` 专属目录 → 签发会话令牌返回。日志：「新用户注册: 〈账号〉」。
 - **signin(账号, 密码)** —— 对应表第 2 行 `POST /signin`：账号不存在或哈希比对失败 → **同一句 401**「账号或密码错误」（不泄露"是否注册过"）；通过 → 签发会话返回。日志：「用户登录: 〈账号〉」。
 - **signout(令牌)** —— 对应表第 3 行 `POST /signout`：从会话表删掉该令牌即返回成功——**令牌不存在也返回成功**（前端注销流程因此永远走得通）。
 - **requireSession(令牌)** —— 对应表第 4 行 `GET /me` 的处理函数；**它同时是表第 5~8 行四个接口的第一道关**——那四个方法都先调它验明身份，拿到账号才继续干活。内部三道关（令牌必须 `u.` 前缀 → 会话表里登记过 → 未过期），任一不过 → **401**「登录已失效，请重新登录」；全过 → 返回账号名。
@@ -884,16 +894,16 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 **通用机制**（对下表所有读写生效）：
 - **原子写**：任何写入都先写 `<目标文件>.tmp` 临时文件再改名——中途断电/进程被杀也不会留下写坏一半的文件；
-- **目录自动创建**：目标目录不存在会先递归建好（含 user_data 本身、`<账号>/`、avatars/）；
+- **目录自动创建**：目标目录不存在会先递归建好（含 runtime_data/user 本身、`<账号>/`、avatars/）；
 - **账号即路径**：账号经 DTO 正则 `^[A-Za-z0-9]{4,30}$` 拦过，作目录名/文件名没有路径穿越风险；
 - **读取防御**：accounts.json / sessions.json 文件不存在 → 按空表处理（首次写入时才创建）；存在但 JSON 结构非法 → 抛错（→ 500）；profile.json 不存在 → 按"未填写"返回 null；字段缺失 → 逐项兜底为空串；
-- **头像落点**：`user_data/avatars/<账号>.png（或 .jpg）`——**头像在共享的 avatars/ 目录，不在 `<账号>/` 目录里**（`<账号>/` 目前只放 profile.json）。
+- **头像落点**：`runtime_data/user/avatars/<账号>.png（或 .jpg）`——**头像在共享的 avatars/ 目录，不在 `<账号>/` 目录里**（`<账号>/` 目前只放 profile.json）。
 
 **逐请求文件影响**（每个接口实际读什么、写什么、写在哪）：
 
 | 请求 | 读什么 | 写什么、写在哪 |
 | :--- | :--- | :--- |
-| POST /signup | ① accounts.json（查重）② sessions.json（签发前读） | ① accounts.json **追加一条** {账号, 盐, 哈希, 注册时间}；② **新建目录** user_data/\<账号\>/；③ sessions.json **清掉全部过期条目后追加** {令牌, 账号, 7 天后到期时间} |
+| POST /signup | ① accounts.json（查重）② sessions.json（签发前读） | ① accounts.json **追加一条** {账号, 盐, 哈希, 注册时间}；② **新建目录** runtime_data/user/\<账号\>/；③ sessions.json **清掉全部过期条目后追加** {令牌, 账号, 7 天后到期时间} |
 | POST /signin | ① accounts.json（取盐验哈希）② sessions.json | sessions.json 清过期后**追加一条**新会话 |
 | POST /signout | sessions.json | sessions.json **删除**与令牌匹配的那一条（令牌不存在 = 内容原样重写一遍） |
 | GET /me | sessions.json（三道关） | **不写** |
@@ -922,8 +932,8 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 | 方法 + 路径 | 什么时候被调（谁触发） | 请求体 / 参数 | 成功时前端收到什么 | 失败时前端收到什么 |
 | :--- | :--- | :--- | :--- | :--- |
 | POST /api/administrator/signin | 管理员在管理员登录页输入账号密码、点「进入控制台」（或回车）时 | {账号, 密码} | `{success:true, token, account}`——token 是 `a.` 开头的管理员会话令牌；登录页脚本把"令牌+账号"存进浏览器（键 SMSK_ADMIN_AUTH）后跳转轮播管理页 | 400：账号/密码为空或超长（登录页只查非空，正常填了到不了）；401：「管理员账号或密码错误」——**账号不存在与密码错是同一句**；网络断 → 前端红字兜底。前端红字统一加前缀「登录失败：」 |
-| POST /api/administrator/signout | 管理员在轮播管理页点页头「退出」时 | {token 当前令牌} | `{success:true}`——**令牌无效或不存在也照样返回成功**；管理页无论注销请求成败都清本地并跳登录页 | 400：仅当请求体缺 token（管理页总是带着存的令牌，实际到不了） |
-| GET /api/administrator/me?token= | 轮播管理页一打开**自动**发（登录门槛第一关），确认管理员登录是否仍有效 | query：token | `{account:"管理员账号名"}`——管理页页头显示「当前管理员：xxx」 | 401：「管理员登录已失效，请重新登录」——管理页清本地、跳回管理员登录页；**后端连不上时不跳转**，只红字提示（防死循环设计，§4 分支 1d） |
+| POST /api/administrator/signout | 管理员在轮播管理页点页头「退出」时 | Bearer 当前令牌 | `{success:true}`——令牌无效或不存在也照样返回成功；管理页无论注销请求成败都清本地并跳登录页 | 401：缺少 Bearer 令牌 |
+| GET /api/administrator/me（Bearer） | 轮播管理页一打开**自动**发（登录门槛第一关），确认管理员登录是否仍有效 | Authorization: Bearer | `{account:"管理员账号名"}`——管理页页头显示「当前管理员：xxx」 | 401：「管理员登录已失效，请重新登录」——管理页清本地、跳回管理员登录页；**后端连不上时不跳转**，只红字提示（防死循环设计，§4 分支 1d） |
 
 （控制器无业务——每行转调 service 同名方法，对应关系见 19.3。）
 
@@ -951,7 +961,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 | 请求 | 读什么 | 写什么、写在哪 |
 | :--- | :--- | :--- |
-| POST /signin | ① administrator_data/accounts.json（取盐验哈希）② sessions.json | sessions.json 清过期后**追加一条** {令牌, 账号, 7 天后到期}；**若 accounts.json 当时不存在：先创建它并写入默认管理员**（固定默认账号与口令，见源码常量与 README；文件里只有盐+哈希、无明文），日志提醒尽快更换 |
+| POST /signin | ① runtime_data/admin/accounts.json（取盐验哈希）② sessions.json | sessions.json 清过期后**追加一条** {令牌, 账号, 7 天后到期}；**若 accounts.json 当时不存在：先创建它并写入默认管理员**（口令由 ADMIN_INITIAL_PASSWORD 注入（本地可随机生成到 initial-admin-password.txt）；文件里只有盐+哈希、无明文），日志提醒尽快更换 |
 | POST /signout | sessions.json | sessions.json **删除**匹配条目（不存在则原样重写） |
 | GET /me（以及轮播保存的令牌校验 requireValidToken） | sessions.json（三道关） | **不写** |
 
@@ -966,7 +976,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 ## 20. 后端篇·轮播板块（server/src/api/banners/）
 
 > **耦合度结论先行**：服务前端 §4（管理页读写）与 §5（首页轮播）。
-> 数据文件就是**首页直接加载的 site/index/data/banners.js**——保存 = 改首页内容，首页需强刷可见。
+> 运行时数据落 `server/runtime_data/banners.json`；首页经 `GET /api/banners` 读取，静态 `site/index/data/banners.js` 仅作兜底。
 > GET 公开；PUT 必须管理员令牌。
 
 ### 20.1 接口总表（`banners.controller.ts`，共 2 个）
@@ -993,14 +1003,14 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 ### 20.4 `banners.repository.ts`（文件读写台账——每个请求对文件系统做了什么）
 
-**通用机制**：原子写（先写 banners.js.tmp 再改名——不会写坏线上文件）；读靠正则从文件全文提取 `DATA_BANNERS = [...]` 赋值段再 JSON 解析。
+**通用机制**：原子写（先写 banners.js.tmp 再改名——不会写坏线上文件）；读 JSON 文件；仅在首次迁移时兼容旧式 `banners.js`（正则提取 `DATA_BANNERS` 段）。
 
 **逐请求文件影响**：
 
 | 请求 | 读什么 | 写什么、写在哪 |
 | :--- | :--- | :--- |
 | GET /api/banners | **整读** site/index/data/banners.js → 正则提取赋值段 → 解析 | **不写** |
-| PUT /api/banners | **不读**（不比对旧内容，直接整份重写） | **整份重写** site/index/data/banners.js：固定文件头注释（含"请勿手工编辑格式"）+ 缩进 JSON 数组 + 分号，原子写落盘——**这一笔写完，首页轮播内容即变（首页强刷可见）** |
+| PUT /api/banners | **不读**（不比对旧内容，直接整份重写） | **整份重写** runtime_data/banners.json：缩进 JSON 数组，原子写并保留 `.bak`；保存后首页刷新即从 API 读到新内容 |
 
 - 解析失败表现：没找到赋值段 / 提取出的不是数组 → 抛错（→ 管理页拉数据红字，500）。这是"手工改坏 banners.js 格式"在后端侧的显形位置；首页侧的显形是另一条路径（§5.2 装配中断）。
 - 日志：写回一条「已写回轮播数据 N 张 → banners.js」（模块域 `BannersFile`）；读不打日志。
@@ -1010,19 +1020,19 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 
 - 一句话：注册三件套 + **导入管理员模块**（为了拿 requireValidToken 做保存前的强校验）。
 
-## 21. 后端篇·运行时数据台账（user_data/ 与 administrator_data/）
+## 21. 后端篇·运行时数据台账（server/runtime_data/）
 
 > 均不入库（.gitignore）。排「数据去哪了 / 登录态为什么失效 / 换台机器数据还在吗」看这里。
 
 | 文件 / 目录 | 形状（字段） | 谁写 | 谁读 |
 | :--- | :--- | :--- | :--- |
-| user_data/accounts.json | {accounts: [{account, salt, hash, createdAt}]}——盐+哈希，无明文 | 注册（18.3 signup） | 登录比对 |
-| user_data/sessions.json | {sessions: [{token, account, expiresAt(毫秒)}]} | 注册/登录（追加）、登出（删除）、签发时（清过期） | 所有需登录的接口 |
-| user_data/\<账号\>/ | 注册时创建的专属目录 | —— | —— |
-| user_data/\<账号\>/profile.json | {name, email, studentId, bio, updatedAt}（空串=未填） | PUT profile | GET profile |
-| user_data/avatars/\<账号\>.png 或 .jpg | 头像图片字节（**在共享 avatars/ 目录，不在 \<账号\>/ 里**） | PUT avatar | GET avatar |
-| administrator_data/accounts.json | 形状同用户账号 | 仅首次运行种子默认管理员时 | 管理员登录比对 |
-| administrator_data/sessions.json | 形状同用户会话 | 管理员登录/登出 | me 与保存接口校验 |
+| runtime_data/user/accounts.json | {accounts: [{account, salt, hash, createdAt}]}——盐+哈希，无明文 | 注册（18.3 signup） | 登录比对 |
+| runtime_data/user/sessions.json | {sessions: [{token, account, expiresAt(毫秒)}]} | 注册/登录（追加）、登出（删除）、签发时（清过期） | 所有需登录的接口 |
+| runtime_data/user/\<账号\>/ | 注册时创建的专属目录 | —— | —— |
+| runtime_data/user/\<账号\>/profile.json | {name, email, studentId, bio, updatedAt}（空串=未填） | PUT profile | GET profile |
+| runtime_data/user/avatars/\<账号\>.png 或 .jpg | 头像图片字节（**在共享 avatars/ 目录，不在 \<账号\>/ 里**） | PUT avatar | GET avatar |
+| runtime_data/admin/accounts.json | 形状同用户账号 | 仅首次运行种子默认管理员时 | 管理员登录比对 |
+| runtime_data/admin/sessions.json | 形状同用户会话 | 管理员登录/登出 | me 与保存接口校验 |
 
 - **损坏表现**：JSON 结构非法 → 相关接口 500「服务器内部错误」（细节在后端控制台堆栈）；文件缺失 → 按空处理（会话文件缺失 = 所有人 401，重新登录即可恢复）。
 - 换机器 / 删目录 = 数据没了但不会崩：账号、会话、资料、头像全部可再生（管理员账号会自动重新种子）。
@@ -1039,7 +1049,7 @@ main.ts 创建它们时传什么、走什么分支（页面脚本不直接调用
 | 编辑器确认上传（2.2.4） | PUT /api/user/avatar | saveAvatar（18.3） | avatars/ 写 |
 | 资料页进页回填（§12.2） | GET /api/user/profile | getProfile（18.3） | \<账号\>/profile.json 读 |
 | 资料页「保存修改」（§12.2） | PUT /api/user/profile | saveProfile（18.3） | profile.json 写 |
-| 管理员登录页提交（§11.2） | POST /api/administrator/signin | administrator.service.signin（19.3） | administrator_data/sessions.json 追加 |
+| 管理员登录页提交（§11.2） | POST /api/administrator/signin | administrator.service.signin（19.3） | runtime_data/admin/sessions.json 追加 |
 | 管理页打开的门槛（§4 入口 1） | GET /api/administrator/me | requireSession（19.3） | —— |
 | 管理页「退出」（§4 入口 6） | POST /api/administrator/signout | signout（19.3） | sessions.json 删一条 |
 | 管理页打开拉数据（§4 入口 2） | GET /api/banners | getSlides（20.3） | 读 site/index/data/banners.js |

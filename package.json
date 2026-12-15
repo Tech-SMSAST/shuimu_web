@@ -3,10 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "description": "清华大学水木书院学生科学技术协会官方网站（monorepo：site 前端 TS 源码 + server NestJS 后端）",
+  "engines": {
+    "node": ">=20.6.0"
+  },
   "scripts": {
     "build:site": "tsc -p site",
     "typecheck": "tsc -p site --noEmit && tsc -p server --noEmit",
-    "build": "npm run build:site && npm --prefix server run build"
+    "build": "npm run build:site && npm --prefix server run build",
+    "build:deploy": "npm run build && node server/deploy/build-deploy.mjs",
+    "test": "npm run build:site && npm --prefix server test && node --test tests/*.test.mjs"
   },
   "devDependencies": {
     "typescript": "^5.7.0"

@@ -46,14 +46,21 @@ function createNavService(navEl: HTMLElement | null, pageId: string,
         logger.warn('nav', '移动端菜单节点缺失，跳过绑定');
         return;
       }
+      /** syncAria —— 同步汉堡按钮展开态（无障碍） */
+      function syncAria(): void {
+        toggle!.setAttribute('aria-expanded', drawer!.classList.contains('open') ? 'true' : 'false');
+      }
       toggle.addEventListener('click', function () {
         drawer.classList.toggle('open');
         mask.classList.toggle('show');
+        syncAria();
       });
       mask.addEventListener('click', function () {
         drawer.classList.remove('open');
         mask.classList.remove('show');
+        syncAria();
       });
+      syncAria();
       logger.info('nav', '移动端菜单已绑定');
     }
   };

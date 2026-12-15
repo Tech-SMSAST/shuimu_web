@@ -23,9 +23,8 @@ type Unbind = () => void;
 /** NavState —— 主导航滚动收起状态机取值 */
 type NavState = 'collapsed' | 'expanded';
 
-/** AuthState —— localStorage 持久化的登录态（键 SMSK_AUTH，auth.service.ts 维护） */
+/** AuthState —— localStorage 缓存的账号名（仅用于首屏渲染；会话令牌在 HttpOnly Cookie） */
 interface AuthState {
-  token: string;
   account: string;
 }
 
@@ -101,7 +100,6 @@ interface NavServiceApi {
 interface AuthApi {
   isLoggedin(): boolean;
   getAccount(): string;
-  getToken(): string;
   save(state: AuthState): void;
   logout(): void;
 }
@@ -109,7 +107,7 @@ interface AuthApi {
 /** AvatarApi —— 头像能力（avatar.service.ts 挂载到 window.SMSK.avatar，内容页加载） */
 interface AvatarApi {
   /** 拉取当前登录用户头像，返回可用的 objectURL（无头像/失败返回 null） */
-  load(token: string): Promise<string | null>;
+  load(bustCache?: boolean): Promise<string | null>;
   /** 把已加载的头像图替换进页头默认字母头像（未登录/未加载则不动） */
   enhance(): void;
   /** 打开"更改头像"编辑器（文件选择 → 圆形裁剪 → 上传） */
@@ -140,11 +138,21 @@ interface AppHandle {
 interface SMSKNamespace {
   /** 站点配置（config/site.config.ts 挂载） */
   CONFIG?: SiteConfig;
-  /** 首页轮播数据（data/banners.js 挂载；后端读写的就是这份文件） */
+  /** 首页轮播数据（data/banners.js 挂载；仅作为 API 不可用时的静态兜底） */
   DATA_BANNERS?: BannerSlide[];
   /** 自定义异常（infrastructure/errors.ts 挂载） */
   ConfigError: typeof ConfigError;
   DomError: typeof DomError;
+  /** API 基址与鉴权请求（infrastructure/api.ts 挂载） */
+  apiUrl: typeof apiUrl;
+  authFetch: typeof authFetch;
+  isSafeHref: typeof isSafeHref;
+  CONTRACTS: {
+    readonly accountPattern: RegExp;
+    readonly passwordMin: number;
+    readonly passwordMax: number;
+    readonly emailPattern: RegExp;
+  };
   /** DOM 工具（infrastructure/dom.ts 挂载） */
   qs: typeof qs;
   qsa: typeof qsa;
@@ -154,6 +162,7 @@ interface SMSKNamespace {
   /** 轮播（index/assets/banner.service.ts，仅首页加载；main.ts 对未加载页降级空实现） */
   nextIndex: typeof nextIndex;
   validateBannerSlides: typeof validateBannerSlides;
+  fetchBanners?: typeof fetchBanners;
   createBannerService?: typeof createBannerService;
   /** 导航（services/nav.service.ts 挂载） */
   createNavService: typeof createNavService;

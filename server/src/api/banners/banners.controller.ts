@@ -1,19 +1,23 @@
 /**
  * ============================================================================
  * 模块：API 板块 / 轮播内容控制器（server/src/api/banners/banners.controller.ts）
- * 职责：/api/banners 的路由分发与 DTO 入参接收——仅做协议转换，
- *       业务规则全部下沉 banners.service（禁止在控制器写业务）。
- * 依赖：banners.service / update-banners.dto（均在本板块目录内）。
+ * 职责：/api/banners 的路由分发、DTO 入参与管理员 Bearer 令牌校验。
+ *       GET 公开读取；PUT 需要管理员令牌（Authorization: Bearer）。
+ * 依赖：banners.service / update-banners.dto / administrator.service / request-auth。
  * ============================================================================
  */
-import { Body, Controller, Get, Put } from '@nestjs/common';
+import { Body, Controller, Get, Put, Req, UnauthorizedException } from '@nestjs/common';
+import { Request } from 'express';
+import { assertCsrf } from '../../common/controller-auth';
+import { ADMIN_COOKIE } from '../../common/cookies';
+import { extractSessionToken } from '../../common/request-auth';
 import { AdministratorService } from '../administrator/administrator.service';
 import { BannersService } from './banners.service';
 import { UpdateBannersDto } from './update-banners.dto';
 
 /**
  * BannersController —— 轮播内容接口
- * 路由：GET /api/banners（公开读取）；PUT /api/banners（保存，需管理员令牌）
+ * 路由：GET /api/banners（公开）；PUT /api/banners（管理员）。
  */
 @Controller('api/banners')
 export class BannersController {
@@ -22,23 +26,28 @@ export class BannersController {
     private readonly administratorService: AdministratorService,
   ) {}
 
-  /** GET /api/banners —— 返回当前轮播数据 { slides: [...] }（公开：首页数据本就可见） */
+  /** GET /api/banners —— 当前轮播数据 { slides: [...] }（公开） */
   @Get()
   getSlides(): { slides: ReturnType<BannersService['getSlides']> } {
     return { slides: this.bannersService.getSlides() };
   }
 
-  /**
-   * PUT /api/banners —— 先校验管理员令牌（普通用户令牌无效），再保存
-   * @throws UnauthorizedException 未登录/令牌无效（统一过滤器输出 401）
-   */
+  /** PUT /api/banners —— 管理员 Bearer/Cookie + CSRF 校验后保存 */
   @Put()
-  saveSlides(@Body() dto: UpdateBannersDto): {
+  saveSlides(
+    @Body() dto: UpdateBannersDto,
+    @Req() req: Request,
+  ): {
     saved: boolean;
     count: number;
     slides: ReturnType<BannersService['saveSlides']>;
   } {
-    this.administratorService.requireValidToken(dto.token);
+    const { token, fromCookie } = extractSessionToken(req, ADMIN_COOKIE.session);
+    if (!token) {
+      throw new UnauthorizedException('需要管理员登录后才能执行此操作');
+    }
+    const session = this.administratorService.requireValidToken(token);
+    assertCsrf(req, fromCookie, session.csrf);
     const slides = this.bannersService.saveSlides(dto.slides);
     return { saved: true, count: slides.length, slides };
   }

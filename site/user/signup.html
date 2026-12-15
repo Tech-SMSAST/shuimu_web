@@ -11,6 +11,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <title>注册账号 - 清华大学水木书院学生科学技术协会</title>
   <meta name="description" content="水木书院科协官网账号注册：仅需账号与密码，注册成功即自动登录。">
   <link rel="stylesheet" href="../assets/css/common/base.css">
@@ -39,6 +40,10 @@
           <input id="password2" type="password" placeholder="确认密码（再输入一次）" autocomplete="new-password" maxlength="64">
         </div>
       </div>
+      <p class="auth-consent" style="font-size:12px;color:#838383;line-height:1.6;margin:10px 2px">
+        <label><input id="agree" type="checkbox"> 我已阅读并同意
+          <a href="../privacy/index.html" target="_blank" rel="noopener">《隐私说明》</a></label>
+      </p>
       <p class="auth-msg" id="msg" hidden></p>
       <button class="auth-submit" id="submit" type="submit">注 册</button>
     </form>
@@ -49,6 +54,7 @@
   </div>
 
   <!-- 裸页最小脚本：auth.service.js 提供 SMSK.auth/SMSK.validateCredential，表单脚本消费 -->
+  <script src="../assets/js/infrastructure/api.js"></script>
   <script src="assets/auth.service.js"></script>
   <script src="assets/signup.js"></script>
 </body>

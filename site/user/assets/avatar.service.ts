@@ -10,17 +10,20 @@
  * 说明：挂载于全部内容页（先于 auth.service.js 加载）；auth.service 渲染
  *       登录态后经 SMSK.avatar.load/enhance 接入；未加载本服务的页面自动
  *       降级为默认字母头像（可选成员模式，同 banner.service）。
- * 依赖：logger.ts（先于本文件加载）；auth.service.js 的 SMSK.auth.getToken。
+ * 依赖：logger.ts 与 infrastructure/api.js（先于本文件加载）；会话由 Cookie 自动携带。
  * 类型：AvatarApi 见 assets/js/types.d.ts。
  * 挂载：window.SMSK.avatar
  * ============================================================================
  */
 window.SMSK = window.SMSK || ({} as SMSKNamespace);
 
-/** AVATAR_API —— 用户接口地址（同域反代优先；本地静态预览指向后端 3000） */
-const AVATAR_API: string = location.pathname.startsWith('/site/')
-  ? 'http://localhost:3000/api/user'
-  : '/api/user';
+/** AVATAR_API —— 用户接口路径（基址由 infrastructure/api.ts 统一解析） */
+const AVATAR_API = '/api/user';
+
+/** 依赖守卫：api.ts 必须先于本文件加载 */
+if (!SMSK.apiUrl || !SMSK.authFetch) {
+  throw new Error('[avatar] 依赖缺失：infrastructure/api.js 需先于 avatar.service.js 加载');
+}
 
 /** AVATAR_SIZE —— 裁剪输出边长（正方形 PNG，页面端圆形显示） */
 const AVATAR_SIZE = 256;
@@ -57,17 +60,16 @@ let avatarUrl: string | null = null;
 
 /**
  * loadAvatar —— 拉取当前登录用户头像
- * 输入：token 用户令牌
- * 返回：objectURL（可用图）；无头像（404）或失败返回 null
+ * 输入：bustCache=true 时附加版本参数（上传后立即刷新用）
+ * 返回：objectURL（可用图）；无头像（404）/304 无本地缓存/失败返回 null
  */
-function loadAvatar(token: string): Promise<string | null> {
-  return fetch(AVATAR_API + '/avatar?token=' + encodeURIComponent(token))
-    .then(function (r: Response): Promise<Blob> | null {
+function loadAvatar(bustCache?: boolean): Promise<string | null> {
+  const path = AVATAR_API + '/avatar' + (bustCache ? '?v=' + Date.now() : '');
+  return SMSK.authFetch(path)
+    .then(async function (r: Response): Promise<string | null> {
+      if (r.status === 304) { return avatarUrl; }
       if (!r.ok) { return null; }
-      return r.blob();
-    })
-    .then(function (blob: Blob | null): string | null {
-      if (!blob) { return null; }
+      const blob = await r.blob();
       const previous = avatarUrl;
       avatarUrl = URL.createObjectURL(blob);
       if (previous) { URL.revokeObjectURL(previous); }
@@ -284,8 +286,8 @@ function closeCropModal(): void {
 /** confirmCropUpload —— 内部辅助：按当前平移/缩放裁出 256×256 PNG 并上传 */
 function confirmCropUpload(): void {
   if (!editorImage) { return; }
-  const token = SMSK.auth ? SMSK.auth.getToken() : '';
-  if (!token) { showEditorMsg('登录已失效，请重新登录后再更改头像'); return; }
+  // 会话以 HttpOnly Cookie 为准：直接提交，401 时由服务端返回可读错误
+
 
   // 舞台坐标 → 源图坐标：源方块边长 = 舞台边长 / 实际缩放
   const sx = -editorOffsetX / editorScale;
@@ -301,10 +303,10 @@ function confirmCropUpload(): void {
 
   const confirmBtn = document.getElementById('avatar-confirm') as HTMLButtonElement | null;
   if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = '正在上传……'; }
-  fetch(AVATAR_API + '/avatar', {
+  SMSK.authFetch(AVATAR_API + '/avatar', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: token, image: base64 })
+    body: JSON.stringify({ image: base64 })
   }).then(function (r: Response): Promise<{ saved: boolean }> {
     if (!r.ok) {
       return r.json().then(function (e: unknown): never {
@@ -316,7 +318,7 @@ function confirmCropUpload(): void {
   }).then(function (): void {
     closeCropModal();
     avatarLogger.info('avatar', '头像已更新');
-    loadAvatar(token).then(function (url: string | null): void {
+    loadAvatar(true).then(function (url: string | null): void {
       if (url) { enhanceAvatar(); }
     });
   }).catch(function (e: unknown): void {
